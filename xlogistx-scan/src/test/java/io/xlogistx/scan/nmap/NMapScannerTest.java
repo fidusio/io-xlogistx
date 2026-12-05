@@ -332,6 +332,9 @@ public class NMapScannerTest {
         assertFalse(NMapScanner.probeable(udpSilent));
         assertFalse(NMapScanner.probeable(udpClosed));
         assertEquals("domain", udpOpen.serviceName(), "the well-known name is looked up per protocol");
+        // without a checker whose probe declares it, a silent port is still not probed
+        assertFalse(NMapScanner.probeableSilent(udpSilent, null));
+        assertFalse(NMapScanner.probeableSilent(udpOpen, null));
     }
 
     private static void assertArrayEquals(int[] expected, int[] actual) {

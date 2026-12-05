@@ -206,6 +206,19 @@ public class ProbeChecker {
         new AllSweep(host, port, transport, candidates, callback).start();
     }
 
+    /**
+     * Whether one of this checker's probes of {@code transport} declares {@code port}: the
+     * scanner asks before it probes a UDP port that stayed silent (2026-12-04).
+     */
+    public boolean declares(int port, String transport) {
+        for (ProbeDefinition def : probes) {
+            if (def.matches(port, transport)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Two-tier candidate ordering (declared-port matches first, then non-portScoped fallback). */
     List<ProbeDefinition> orderedCandidates(int port, String transport) {
         List<ProbeDefinition> tier1 = new ArrayList<>();

@@ -7,6 +7,7 @@ import org.apache.sshd.client.channel.ClientChannelEvent;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.keyprovider.FileKeyPairProvider;
 import org.apache.sshd.common.keyprovider.KeyPairProvider;
+import org.apache.sshd.scp.client.ScpClientCreator;
 import org.bouncycastle.asn1.*;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
@@ -57,6 +58,7 @@ import java.math.BigInteger;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermission;
 import java.security.*;
 import java.security.cert.*;
 import java.security.cert.Certificate;
@@ -66,20 +68,10 @@ import java.util.*;
 
 
 public class OPSecUtil {
-//    static {
-//        java.util.logging.Logger.getLogger("org.bouncycastle.jsse")
-//                .setLevel(java.util.logging.Level.SEVERE);
-//    }
+
 
     public static final LogWrapper log = new LogWrapper(OPSecUtil.class).setEnabled(false);
 
-//    public static final String BC_PROVIDER = "BC";
-//    public static final String BC_CKD_PROVIDER = "BCPQC";
-//    public static final String BC_BCJSSE = "BCJSSE";
-    // NIST-final PQC algorithm names (BC 1.85 removed the draft KYBER/DILITHIUM
-    // algorithms from the BCPQC provider; ML-KEM/ML-DSA live in the main BC provider)
-//    public static final String ML_KEM = "ML-KEM";
-//    public static final String ML_DSA = "ML-DSA";
 
     // OID Constants for certificate extensions
     public static final String OID_CRL_DISTRIBUTION_POINTS = "2.5.29.31";
@@ -1416,6 +1408,123 @@ public class OPSecUtil {
         }
     }
 
+    /**
+     * Uploads data to a remote host over SCP, logging in with a password.
+     * The remote file is created or replaced.
+     *
+     * @param subject    the remote user
+     * @param port       the ssh port
+     * @param host       the remote host
+     * @param password   the remote user's password
+     * @param data       the content to upload, it is not closed
+     * @param size       the exact number of bytes to read from data
+     * @param remotePath the remote file path
+     * @throws IOException if the login or the upload fails, or data ends before size bytes
+     */
+    public static void scpUpload(String subject, int port, String host, String password, InputStream data, long size, String remotePath) throws IOException {
+        SshClient client = SshClient.setUpDefaultClient();
+        client.start();
+
+        try (ClientSession session = client.connect(subject, host, port).verify(10000).getSession()) {
+            session.addPasswordIdentity(password);
+            session.auth().verify(5000);
+            scpUpload(session, data, size, remotePath);
+        } finally {
+            client.stop();
+        }
+    }
+
+    /**
+     * Uploads data to a remote host over SCP, logging in with key pairs.
+     * The remote file is created or replaced.
+     *
+     * @param user       the remote user
+     * @param port       the ssh port
+     * @param host       the remote host
+     * @param keys       the login key pairs
+     * @param data       the content to upload, it is not closed
+     * @param size       the exact number of bytes to read from data
+     * @param remotePath the remote file path
+     * @throws IOException if the login or the upload fails, or data ends before size bytes
+     */
+    public static void scpUpload(String user, int port, String host, KeyPair[] keys, InputStream data, long size, String remotePath) throws IOException {
+        SshClient client = SshClient.setUpDefaultClient();
+        client.start();
+
+        try (ClientSession session = client.connect(user, host, port).verify(10000).getSession()) {
+            for (KeyPair key : keys)
+                session.addPublicKeyIdentity(key);
+            session.auth().verify(5000);
+            scpUpload(session, data, size, remotePath);
+        } finally {
+            client.stop();
+        }
+    }
+
+    private static void scpUpload(ClientSession session, InputStream data, long size, String remotePath) throws IOException {
+        SUS.checkIfNulls("null data or remote path", data, remotePath);
+        if (size < 0)
+            throw new IllegalArgumentException("invalid size " + size);
+
+        // SCP announces the size before the content: if data ends early the remote side
+        // waits for the rest forever, so the end of data before size bytes must be an error
+        final long[] read = {0};
+        InputStream counted = new FilterInputStream(data) {
+            @Override
+            public int read() throws IOException {
+                int b = super.read();
+                if (b == -1)
+                    checkEnd();
+                else
+                    read[0]++;
+                return b;
+            }
+
+            @Override
+            public int read(byte[] buf, int off, int len) throws IOException {
+                int r = super.read(buf, off, len);
+                if (r == -1)
+                    checkEnd();
+                else
+                    read[0] += r;
+                return r;
+            }
+
+            private void checkEnd() throws IOException {
+                if (read[0] < size)
+                    throw new EOFException("scp upload to " + remotePath + ": data ended at " + read[0] + " of " + size + " bytes");
+            }
+        };
+
+        // rw-r--r--, no timestamp
+        ScpClientCreator.instance().createScpClient(session).upload(counted, remotePath, size,
+                EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE,
+                        PosixFilePermission.GROUP_READ, PosixFilePermission.OTHERS_READ),
+                null);
+    }
+
+
+    public static void scpUpload(SShURI sshURI, InputStream data, long size, String remotePath) throws IOException {
+        scpUpload(sshURI.subject, sshURI.port, sshURI.host, sshURI.credential, data, size, remotePath);
+    }
+
+
+    public static void scpUpload(SShURI sshURI, KeyPair[] keyPairs, InputStream data, long size, String remotePath) throws IOException {
+        scpUpload(sshURI.subject, sshURI.port, sshURI.host, keyPairs, data, size, remotePath);
+    }
+
+
+    public static void scpUpload(SShURI sshURI, byte[] data, String remotePath) throws IOException {
+        scpUpload(sshURI, new ByteArrayInputStream(data), data.length, remotePath);
+    }
+
+
+    public static void scpUpload(SShURI sshURI, File file, String remotePath) throws IOException {
+        try (InputStream is = new FileInputStream(file)) {
+            scpUpload(sshURI, is, file.length(), remotePath);
+        }
+    }
+
     public PrivateKey convertPemToPrivateKey(String pem) throws IOException {
         StringReader stringReader = new StringReader(pem);
         try (PEMParser pemParser = new PEMParser(stringReader)) {
@@ -2701,6 +2810,152 @@ public class OPSecUtil {
         return normalized.contains("1.3");
     }
 
+    // ---- SSH key forms of a SubjectCredential (2026-12-02) ----
+    // A SubjectCredential keeps a private key as PKCS#8 bytes (its sealed secret) and the public
+    // key as X.509 bytes. The methods below generate or import a key pair into one, and derive
+    // the two forms SSH needs: the PEM text a client logs in with and the authorized_keys line.
+    // Key generation is CryptoUtil (Bouncy Castle); the SSH file and line formats are MINA SSHD's.
+
+    /**
+     * Generates a key pair of {@code type} into {@code sc}: the type {@code PUBLIC_KEY}, the
+     * private key as the secret (PKCS#8), the public key as {@code public_data} (X.509) and the
+     * algorithm in canonical form.
+     */
+    public void generateKeyPairInto(org.zoxweb.shared.security.SubjectCredential sc, CryptoConst.PKInfo type)
+            throws GeneralSecurityException {
+        KeyPair kp = CryptoUtil.generateKeyPair(type);
+        sc.setCredentialType(org.zoxweb.shared.security.CredentialInfo.Type.PUBLIC_KEY);
+        sc.setSecret(kp.getPrivate().getEncoded());
+        sc.setPublicData(kp.getPublic().getEncoded());
+        sc.setAlgorithm(type.toCanonicalID());
+    }
+
+    /**
+     * Reads the content of an SSH private key file (OpenSSH, PEM, or PuTTY {@code .ppk}
+     * version 2 or 3) into {@code sc}, as
+     * {@link #generateKeyPairInto} leaves one. An EC key is stored with its curve by name and its
+     * public point inside, the form every reader takes. The stored forms are read back before
+     * the method returns, so a key that would fail at its first login fails here.
+     *
+     * @param passphrase the file's passphrase; null or empty for a file that is not encrypted
+     * @throws GeneralSecurityException when the passphrase is missing or wrong, or the key is not RSA, EC (NIST curve) or Ed25519
+     * @throws IOException              when the content is not a private key file
+     */
+    public void importSSHPrivateKeyInto(org.zoxweb.shared.security.SubjectCredential sc, byte[] keyFile, String passphrase)
+            throws IOException, GeneralSecurityException {
+        // a PuTTY file says so in its first line; everything else goes to the OpenSSH and PEM readers
+        org.apache.sshd.common.config.keys.loader.KeyPairResourceParser parser = isPuttyKeyFile(keyFile)
+                ? org.apache.sshd.putty.PuttyKeyUtils.DEFAULT_INSTANCE
+                : org.apache.sshd.common.util.security.SecurityUtils.getKeyPairResourceParser();
+        Iterable<KeyPair> pairs = parser.loadKeyPairs(null,
+                org.apache.sshd.common.NamedResource.ofName("private key"),
+                passphrase == null || passphrase.isEmpty() ? null : org.apache.sshd.common.config.keys.FilePasswordProvider.of(passphrase),
+                new ByteArrayInputStream(keyFile));
+        KeyPair kp = pairs == null || !pairs.iterator().hasNext() ? null : pairs.iterator().next();
+        if (kp == null) throw new IOException("No private key was found in the file");
+        String algorithm = sshKeyAlgorithm(kp.getPublic());
+        byte[] pkcs8 = kp.getPrivate().getEncoded(), x509 = kp.getPublic().getEncoded();
+        if (kp.getPrivate() instanceof java.security.interfaces.ECPrivateKey
+                && kp.getPublic() instanceof java.security.interfaces.ECPublicKey) {
+            java.security.interfaces.ECPrivateKey ecPrivate = (java.security.interfaces.ECPrivateKey) kp.getPrivate();
+            java.security.interfaces.ECPublicKey ecPublic = (java.security.interfaces.ECPublicKey) kp.getPublic();
+            String curve = algorithm.substring(algorithm.indexOf(':') + 1);
+            org.bouncycastle.jce.spec.ECNamedCurveParameterSpec p = org.bouncycastle.jce.ECNamedCurveTable.getParameterSpec(curve);
+            java.security.spec.ECParameterSpec named = new org.bouncycastle.jce.spec.ECNamedCurveSpec(curve, p.getCurve(), p.getG(), p.getN(), p.getH());
+            KeyFactory kf = KeyFactory.getInstance(CryptoConst.PKInfo.EC_256.getType(), SecUtil.BC_PROVIDER);
+            x509 = kf.generatePublic(new java.security.spec.ECPublicKeySpec(ecPublic.getW(), named)).getEncoded();
+            org.bouncycastle.asn1.x9.X962Parameters curveId = new org.bouncycastle.asn1.x9.X962Parameters(
+                    org.bouncycastle.asn1.x9.ECNamedCurveTable.getOID(curve));
+            org.bouncycastle.asn1.sec.ECPrivateKey body = new org.bouncycastle.asn1.sec.ECPrivateKey(p.getN().bitLength(),
+                    ecPrivate.getS(),
+                    org.bouncycastle.asn1.x509.SubjectPublicKeyInfo.getInstance(x509).getPublicKeyData(), curveId);
+            pkcs8 = new org.bouncycastle.asn1.pkcs.PrivateKeyInfo(new org.bouncycastle.asn1.x509.AlgorithmIdentifier(
+                    org.bouncycastle.asn1.x9.X9ObjectIdentifiers.id_ecPublicKey, curveId), body).getEncoded();
+        }
+        if (pkcs8 == null || x509 == null) throw new GeneralSecurityException("The key cannot be encoded");
+        sc.setCredentialType(org.zoxweb.shared.security.CredentialInfo.Type.PUBLIC_KEY);
+        sc.setSecret(pkcs8);
+        sc.setPublicData(x509);
+        sc.setAlgorithm(algorithm);
+        String line = toSSHPublicKeyLine(sc, null);
+        byte[] pem = toPKCS8PEM(sc);
+        try {
+            Iterable<KeyPair> again = org.apache.sshd.common.util.security.SecurityUtils.getKeyPairResourceParser().loadKeyPairs(null,
+                    org.apache.sshd.common.NamedResource.ofName("stored key"), null, new ByteArrayInputStream(pem));
+            if (again == null || !again.iterator().hasNext()
+                    || !line.equals(org.apache.sshd.common.config.keys.PublicKeyEntry.toString(again.iterator().next().getPublic()).trim()))
+                throw new GeneralSecurityException("The key does not read back from its stored form");
+        } finally {
+            Arrays.fill(pem, (byte) 0);
+        }
+    }
+
+    /**
+     * @return true when {@code keyFile} is a PuTTY private key file ({@code .ppk}): its first line starts with {@code PuTTY-User-Key-File-}
+     */
+    public boolean isPuttyKeyFile(byte[] keyFile) {
+        byte[] head = "PuTTY-User-Key-File-".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        if (keyFile == null || keyFile.length < head.length) return false;
+        for (int i = 0; i < head.length; i++) if (keyFile[i] != head[i]) return false;
+        return true;
+    }
+
+    /**
+     * @return the canonical algorithm of a public key SSH can use: {@code RSA:3072}, {@code EC:secp256r1}, {@code EdDSA:Ed25519}
+     * @throws GeneralSecurityException for any other key
+     */
+    public String sshKeyAlgorithm(PublicKey key) throws GeneralSecurityException {
+        if (key instanceof java.security.interfaces.RSAPublicKey)
+            return CryptoConst.PKInfo.RSA_2048.getType() + ":" + ((java.security.interfaces.RSAPublicKey) key).getModulus().bitLength();
+        if (key instanceof java.security.interfaces.ECPublicKey) {
+            int bits = ((java.security.interfaces.ECPublicKey) key).getParams().getCurve().getField().getFieldSize();
+            CryptoConst.PKInfo curve = bits == 256 ? CryptoConst.PKInfo.EC_256 : bits == 384 ? CryptoConst.PKInfo.EC_384
+                    : bits == 521 ? CryptoConst.PKInfo.EC_521 : null;
+            if (curve == null) throw new GeneralSecurityException("An EC key on a curve SSH does not use");
+            return curve.toCanonicalID();
+        }
+        String name = String.valueOf(key.getAlgorithm());
+        if (name.equalsIgnoreCase("Ed25519") || name.equalsIgnoreCase("EdDSA")) return CryptoConst.PKInfo.ED_25519.toCanonicalID();
+        throw new GeneralSecurityException("A " + name + " key is not an SSH key");
+    }
+
+    /**
+     * The private key of {@code sc} as an unencrypted PKCS#8 PEM text, in bytes so the caller can
+     * wipe it: the content of a private key file an SSH client reads.
+     */
+    public byte[] toPKCS8PEM(org.zoxweb.shared.security.SubjectCredential sc) {
+        byte[] pkcs8 = sc.getSecret();
+        if (pkcs8 == null || pkcs8.length == 0) throw new IllegalArgumentException("The credential holds no private key");
+        byte[] body = Base64.getMimeEncoder(64, new byte[]{'\n'}).encode(pkcs8);
+        byte[] head = "-----BEGIN PRIVATE KEY-----\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] tail = "\n-----END PRIVATE KEY-----\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] pem = new byte[head.length + body.length + tail.length];
+        System.arraycopy(head, 0, pem, 0, head.length);
+        System.arraycopy(body, 0, pem, head.length, body.length);
+        System.arraycopy(tail, 0, pem, head.length + body.length, tail.length);
+        Arrays.fill(body, (byte) 0);
+        return pem;
+    }
+
+    /**
+     * @return the public key of {@code sc}, from its X.509 bytes and its algorithm
+     */
+    public PublicKey toPublicKey(org.zoxweb.shared.security.SubjectCredential sc) throws GeneralSecurityException {
+        byte[] x509 = sc.getPublicData();
+        String algorithm = sc.getAlgorithm();
+        if (x509 == null || algorithm == null || algorithm.indexOf(':') < 1)
+            throw new GeneralSecurityException("The credential holds no public key");
+        String type = algorithm.substring(0, algorithm.indexOf(':'));
+        return KeyFactory.getInstance(type, SecUtil.BC_PROVIDER).generatePublic(new java.security.spec.X509EncodedKeySpec(x509));
+    }
+
+    /**
+     * The public key of {@code sc} as the line a server's {@code authorized_keys} takes:
+     * {@code ssh-ed25519 AAAA… comment}. The comment is left out when null or blank.
+     */
+    public String toSSHPublicKeyLine(org.zoxweb.shared.security.SubjectCredential sc, String comment) throws GeneralSecurityException {
+        String line = org.apache.sshd.common.config.keys.PublicKeyEntry.toString(toPublicKey(sc)).trim();
+        return comment == null || comment.trim().isEmpty() ? line : line + " " + comment.trim();
+    }
+
 }
-
-

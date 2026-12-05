@@ -62,6 +62,15 @@
             <groupId>org.apache.sshd</groupId>
             <artifactId>sshd-core</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-scp</artifactId>
+        </dependency>
+        <!-- PuTTY .ppk key files, for OPSecUtil.importSSHPrivateKeyInto -->
+        <dependency>
+            <groupId>org.apache.sshd</groupId>
+            <artifactId>sshd-putty</artifactId>
+        </dependency>
 
 
         <dependency>

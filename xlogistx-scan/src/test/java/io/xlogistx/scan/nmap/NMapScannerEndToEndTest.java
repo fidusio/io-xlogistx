@@ -192,6 +192,132 @@ public class NMapScannerEndToEndTest {
         assertTrue(accepted.size() >= 2, "the connect and the probe each opened a connection: " + accepted.size());
     }
 
+    /** The maintainer's OpenVPN probe (2026-12-04), on {@code port}. */
+    private static ProbeDefinition openVpnOn(String name, int port) {
+        return ProbeDefinitionLoader.parse("""
+                {
+                  "name": "%s",
+                  "service": "openvpn",
+                  "transport": "udp",
+                  "ports": [%d],
+                  "priority": 60,
+                  "start": "connect",
+                  "states": {
+                    "connect": { "action": "connect", "on": { "connected": "reset", "error": "fail", "timeout": "fail" } },
+                    "reset":   { "action": "send", "data": "hex:3811223344556677880000000000", "on": { "sent": "resp", "error": "fail" } },
+                    "resp":    { "action": "expect",
+                                 "patterns": [{ "regex": "^[\\\\x40-\\\\x47][\\\\s\\\\S]{8}\\\\x01\\\\x00\\\\x00\\\\x00\\\\x00\\\\x11\\\\x22\\\\x33\\\\x44\\\\x55\\\\x66\\\\x77\\\\x88", "outcome": "ovpn" }],
+                                 "on": { "ovpn": "record", "nomatch": "fail", "timeout": "fail", "error": "fail" } },
+                    "record":  { "action": "record", "note": "openvpn-udp", "on": { "done": "done" } },
+                    "done":    { "action": "done" },
+                    "fail":    { "action": "fail" }
+                  }
+                }
+                """.formatted(name, port), "test");
+    }
+
+    /**
+     * A UDP service that answers only its own first packet (2026-12-04, the maintainer's OpenVPN
+     * probe that never ran): the UDP scan's one-byte datagram gets no reply, so the port is
+     * open|filtered, and the selected probe that declares the port is run all the same and
+     * identifies it. A silent port no probe declares, and a declared one where nothing
+     * answers, stay open|filtered with no probe result.
+     */
+    @Test
+    public void aSilentUdpPortIsProbedWhenASelectedProbeDeclaresIt() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (java.net.DatagramSocket vpn = new java.net.DatagramSocket(0, loopback);
+             java.net.DatagramSocket mute = new java.net.DatagramSocket(0, loopback);
+             java.net.DatagramSocket other = new java.net.DatagramSocket(0, loopback)) {
+            List<Integer> lengths = new CopyOnWriteArrayList<>();
+            Thread server = new Thread(() -> {
+                byte[] buf = new byte[512];
+                try {
+                    while (!vpn.isClosed()) {
+                        java.net.DatagramPacket in = new java.net.DatagramPacket(buf, buf.length);
+                        vpn.receive(in);
+                        lengths.add(in.getLength());
+                        // like OpenVPN: only a client hard reset is answered
+                        if (in.getLength() != 14 || buf[0] != 0x38) continue;
+                        byte[] reply = new byte[26];
+                        reply[0] = 0x40;                              // P_CONTROL_HARD_RESET_SERVER_V2
+                        for (int i = 1; i <= 8; i++) reply[i] = (byte) (0xA0 + i); // the server's session id
+                        reply[9] = 1;                                 // one acknowledged packet id (0)
+                        System.arraycopy(buf, 1, reply, 14, 8);       // the client's session id
+                        vpn.send(new java.net.DatagramPacket(reply, reply.length, in.getSocketAddress()));
+                    }
+                } catch (Exception ignored) {
+                    // closed by the test
+                }
+            }, "fake-openvpn");
+            server.setDaemon(true);
+            server.start();
+
+            int vpnPort = vpn.getLocalPort(), mutePort = mute.getLocalPort(), otherPort = other.getLocalPort();
+            ProbeDefinition def = openVpnOn("openvpn-udp", vpnPort);
+            ProbeDefinition onMute = openVpnOn("openvpn-mute", mutePort);
+            NMapConfig cfg = new NMapConfig()
+                    .target("127.0.0.1")
+                    .discovery(false)
+                    .reverseDns(NMapConfig.ReverseDns.NEVER)
+                    .ports(new int[0])
+                    .udpPorts(new int[]{vpnPort, mutePort, otherPort})
+                    .probeScan(true)
+                    .bundledCatalog(false)
+                    .extraProbe(def)
+                    .extraProbe(onMute)
+                    .probe("openvpn-udp")
+                    .probe("openvpn-mute")
+                    .timeoutInSec(2);
+
+            CompletableFuture<ScanReport> done = new CompletableFuture<>();
+            NMapScanner.scan(nio, cfg, new CallableConsumerTask<ScanReport>().setConsumer(done::complete));
+            ScanReport report = done.get(20, TimeUnit.SECONDS);
+            assertTrue(report.warnings.isEmpty(), report.warnings.toString());
+
+            HostReport h = report.hosts.getFirst();
+            PortReport found = h.ports.stream().filter(p -> p.port == vpnPort).findFirst().orElseThrow();
+            assertTrue(lengths.contains(1), "the UDP scan's own datagram, one byte, did arrive (an empty one never left): " + lengths);
+            assertTrue(lengths.contains(14) && lengths.stream().allMatch(n -> n == 1 || n == 14), "only the scan's datagram and the probe's reset arrived: " + lengths);
+            assertNotNull(found.probe, "the declared probe ran on the silent port");
+            assertTrue(found.probe.isComplete(), String.valueOf(found.probe));
+            assertEquals("openvpn", found.probe.getService());
+            assertEquals(PortState.OPEN, found.state, "it answered its own protocol: open");
+
+            PortReport quiet = h.ports.stream().filter(p -> p.port == mutePort).findFirst().orElseThrow();
+            assertEquals(PortState.OPEN_FILTERED, quiet.state, "declared, probed, nothing answered");
+            assertNull(quiet.probe);
+            PortReport undeclared = h.ports.stream().filter(p -> p.port == otherPort).findFirst().orElseThrow();
+            assertEquals(PortState.OPEN_FILTERED, undeclared.state);
+            assertNull(undeclared.probe, "no probe declares it: not probed");
+        }
+    }
+
+    /**
+     * A UDP port nothing listens on reads closed (2026-12-04). It read open|filtered before: the
+     * scan's datagram was empty and an empty datagram never leaves a connected channel, so the
+     * port-unreachable that says "closed" was never provoked.
+     */
+    @Test
+    public void aUdpPortNothingListensOnIsClosed() throws Exception {
+        int closedUdp;
+        try (java.net.DatagramSocket s = new java.net.DatagramSocket(0, InetAddress.getLoopbackAddress())) {
+            closedUdp = s.getLocalPort();
+        }
+        NMapConfig cfg = new NMapConfig()
+                .target("127.0.0.1")
+                .discovery(false)
+                .reverseDns(NMapConfig.ReverseDns.NEVER)
+                .ports(new int[0])
+                .udpPorts(new int[]{closedUdp})
+                .timeoutInSec(2);
+        CompletableFuture<ScanReport> done = new CompletableFuture<>();
+        NMapScanner.scan(nio, cfg, new CallableConsumerTask<ScanReport>().setConsumer(done::complete));
+        ScanReport report = done.get(20, TimeUnit.SECONDS);
+        PortReport pr = report.hosts.getFirst().ports.stream().filter(p -> p.port == closedUdp).findFirst().orElseThrow();
+        assertEquals(PortState.CLOSED, pr.state, "reason: " + pr.reason);
+    }
+
     /** A connect-then-done probe declared on one port, under a name and a priority. */
     private static ProbeDefinition declaredOn(String name, int priority, int port) {
         return ProbeDefinitionLoader.parse("""

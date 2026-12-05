@@ -821,3 +821,9 @@ capability still not covered by the actions in §4 (e.g. QUIC/DTLS, a
 **mid-session STARTTLS upgrade followed by application data** — `tls-connect` only does a fresh
 direct handshake — or a response whose bytes must be computed from earlier server bytes), state that
 limitation briefly **outside** the JSON instead of inventing a field or action.
+
+When a service runs over **both TCP and UDP** and both are asked for, return **one JSON object per
+transport, each in its own fenced ```json block and each with its own `name`** (for example
+`openvpn-tcp` and `openvpn-udp`): a probe is known by its name, so two objects with one name are
+refused. no-sneak's *Save as probe* stores every such block of a reply and skips blocks that are
+not JSON objects.

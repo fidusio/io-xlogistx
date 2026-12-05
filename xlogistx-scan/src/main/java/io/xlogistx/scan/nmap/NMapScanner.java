@@ -1042,10 +1042,24 @@ public final class NMapScanner {
     }
 
     /**
+     * A silent UDP port that is probed all the same (2026-12-04; the maintainer's OpenVPN probe
+     * on 1194 was never run): the UDP scan sends one zero byte to every port but 53 and 123,
+     * and a service that answers only its own protocol's first packet (OpenVPN, WireGuard,
+     * IKE) leaves the port {@code open|filtered}. When a selected UDP probe <em>declares</em>
+     * that port, the probe is the one who speaks its protocol, so it runs. Silent ports no
+     * probe declares stay unprobed, which keeps the cost at one timeout per declared port.
+     */
+    static boolean probeableSilent(PortReport pr, ProbeChecker checker) {
+        return pr.state == PortState.OPEN_FILTERED && "udp".equalsIgnoreCase(pr.protocol)
+                && checker != null && checker.declares(pr.port, "udp");
+    }
+
+    /**
      * The UDP half of identification. TCP ports were probed as they connected (streamed from
      * {@link #scanHostPorts}); the UDP scan has no connect event to stream from — an answer is a
      * datagram that arrives after a retransmit budget — so its open ports are probed here, once
-     * that stage has delivered. Runs only with {@code -sV} and only over UDP ports that answered.
+     * that stage has delivered. Runs only with {@code -sV}, over UDP ports that answered and
+     * over silent ones a selected probe declares ({@link #probeableSilent}).
      */
     private static void probeStage(ScanReport report, ScanHandle handle, ProbeChecker checker,
                                    Runnable onDone) {
@@ -1055,11 +1069,19 @@ public final class NMapScanner {
         }
         final List<HostReport> hostsOf = new ArrayList<>();
         final List<PortReport> openPorts = new ArrayList<>();
+        final List<PortReport> silent = new ArrayList<>();
         for (HostReport hr : report.hosts) {
             for (PortReport pr : hr.ports) {
-                if ("udp".equalsIgnoreCase(pr.protocol) && probeable(pr)) {
+                if (!"udp".equalsIgnoreCase(pr.protocol)) {
+                    continue;
+                }
+                boolean quiet = probeableSilent(pr, checker);
+                if (probeable(pr) || quiet) {
                     hostsOf.add(hr);
                     openPorts.add(pr);
+                    if (quiet) {
+                        silent.add(pr);
+                    }
                 }
             }
         }
@@ -1068,7 +1090,20 @@ public final class NMapScanner {
             return;
         }
         final NMapConfig.ProbeMatch match = report.config != null ? report.config.probeMatch : NMapConfig.ProbeMatch.FIRST;
-        final CountdownMonitor j = new CountdownMonitor(openPorts.size(), onDone);
+        // A silent port its probe identified did answer: it is open. One nothing identified is
+        // reported exactly as before the probe, open|filtered with no probe result.
+        final Runnable settle = () -> {
+            for (PortReport pr : silent) {
+                if (pr.probe != null && pr.probe.isComplete()) {
+                    pr.state = PortState.OPEN;
+                } else {
+                    pr.probe = null;
+                    pr.probes = null;
+                }
+            }
+            onDone.run();
+        };
+        final CountdownMonitor j = new CountdownMonitor(openPorts.size(), settle);
         for (int i = 0; i < openPorts.size(); i++) {
             launchProbe(checker, match, hostsOf.get(i).host, openPorts.get(i), j);
         }

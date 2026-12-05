@@ -8,12 +8,18 @@ import java.nio.charset.StandardCharsets;
  * <ul>
  *   <li><b>53 (DNS)</b> — one standard recursive query, type A, for a fixed name;</li>
  *   <li><b>123 (NTP)</b> — a 48-byte client (mode 3) request, version 4;</li>
- *   <li><b>everything else</b> — an empty datagram. Silence is then reported as
+ *   <li><b>everything else</b> — one zero byte ({@link #ONE_BYTE}). Silence is then reported as
  *       {@code open|filtered}, which is the honest answer for a service we did not speak to.</li>
  * </ul>
+ * <b>Why one byte and not none (2026-12-04).</b> The payload was an empty datagram until then,
+ * and it never left the machine: a {@code DatagramChannel} that is connected, which the scan's
+ * must be to hear the ICMP port-unreachable, returns from {@code write} and from {@code send}
+ * without sending when the buffer is empty (measured on JDK 25: nothing arrives). Every port but
+ * 53 and 123 therefore read {@code open|filtered} whatever was there, a closed port included.
+ * One zero byte is the least that does leave; it speaks no protocol and carries nothing.
  * Deliberately absent: SNMP. An SNMP GET carries a community string, and sending {@code public}
  * to see who answers is a credential guess — out of scope for assessment tooling (repo root
- * {@code CLAUDE.md}, <i>Operating scope</i>). SNMP on 161 gets the empty datagram like any other
+ * {@code CLAUDE.md}, <i>Operating scope</i>). SNMP on 161 gets the one zero byte like any other
  * port.
  */
 public final class UdpProbePayloads {
@@ -23,7 +29,8 @@ public final class UdpProbePayloads {
     /** Fixed transaction id ({@code "NS"}), so a reply can be matched by the caller if it wishes. */
     public static final int DNS_TRANSACTION_ID = 0x4E53;
 
-    private static final byte[] EMPTY = new byte[0];
+    /** The datagram for a port whose protocol the scan does not speak: one zero byte. */
+    static final byte[] ONE_BYTE = {0};
 
     private UdpProbePayloads() {
     }
@@ -32,7 +39,7 @@ public final class UdpProbePayloads {
         return switch (port) {
             case 53 -> dnsQueryA(DNS_QUERY_NAME, DNS_TRANSACTION_ID);
             case 123 -> ntpClientRequest();
-            default -> EMPTY;
+            default -> ONE_BYTE.clone();
         };
     }
 

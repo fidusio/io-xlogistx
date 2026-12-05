@@ -92,6 +92,16 @@
                 <artifactId>sshd-core</artifactId>
                 <version>${apache-ssh.version}</version> <!-- or latest -->
             </dependency>
+            <dependency>
+                <groupId>org.apache.sshd</groupId>
+                <artifactId>sshd-scp</artifactId>
+                <version>${apache-ssh.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.sshd</groupId>
+                <artifactId>sshd-putty</artifactId>
+                <version>${apache-ssh.version}</version>
+            </dependency>
 
             <dependency>
                 <groupId>com.squareup.okhttp3</groupId>

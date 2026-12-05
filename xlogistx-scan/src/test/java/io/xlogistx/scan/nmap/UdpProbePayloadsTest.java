@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -52,9 +53,10 @@ public class UdpProbePayloadsTest {
 
     @Test
     public void everyOtherPortGetsAnEmptyDatagramIncludingSnmp() {
-        assertEquals(0, UdpProbePayloads.forPort(161).length, "no community string is ever sent");
-        assertEquals(0, UdpProbePayloads.forPort(162).length);
-        assertEquals(0, UdpProbePayloads.forPort(5353).length);
+        // one zero byte (2026-12-04): an empty datagram never leaves a connected channel
+        assertArrayEquals(new byte[]{0}, UdpProbePayloads.forPort(161), "no community string is ever sent");
+        assertArrayEquals(new byte[]{0}, UdpProbePayloads.forPort(162));
+        assertArrayEquals(new byte[]{0}, UdpProbePayloads.forPort(5353));
         assertSame(UdpProbePayloads.forPort(1).getClass(), byte[].class);
     }
 }

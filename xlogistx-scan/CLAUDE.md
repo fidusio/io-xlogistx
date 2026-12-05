@@ -256,9 +256,26 @@ Verified: 32 concurrent requests on an 8-thread pool all `200` in about 6 s.
 **UDP scan (`-sU`, `nmap/UdpScanCallback`).** One connected ephemeral datagram socket per
 host:port, one datagram, one retransmit at half the budget; any reply → `open`, ICMP
 port-unreachable → `closed`, other unreachables → `filtered`, silence → `open|filtered`. Payloads
-(`UdpProbePayloads`): a recursive A query on 53, an NTPv4 request on 123, an empty datagram
+(`UdpProbePayloads`): a recursive A query on 53, an NTPv4 request on 123, one zero byte
 elsewhere — **no SNMP probe**, because sending `public` to see who answers is a credential
-guess. The probe stage runs `dns` only on UDP ports that answered.
+guess. The probe stage runs the UDP probes on the ports that answered, **and on a silent
+(`open|filtered`) port that a selected UDP probe declares** (2026-12-04,
+`NMapScanner.probeableSilent` / `ProbeChecker.declares`): the maintainer's OpenVPN probe on
+1194 was never run, because OpenVPN answers only its own reset packet and the scan's datagram
+is empty. A silent port its probe identifies becomes `open`; one nothing identifies stays
+`open|filtered` with no probe result; silent ports no probe declares are still not probed
+(`NMapScannerEndToEndTest.aSilentUdpPortIsProbedWhenASelectedProbeDeclaresIt`, against a
+datagram socket that answers only a client hard reset). **The payload "elsewhere" was an
+empty datagram until 2026-12-04 and it never left the machine:** a connected
+`DatagramChannel` returns from `write` and from `send` without sending when the buffer is
+empty (measured on JDK 25 on Windows, loopback: nothing arrives; one byte does, and a closed
+port then raises `PortUnreachableException`). So every UDP port but 53 and 123 read
+`open|filtered`, a closed one included. `PROBE-DEFINITION.md` §13 (2026-12-05) asks for one JSON object per transport, each in its
+own fence with its own name, when a service runs over TCP and UDP; no-sneak's *Save as probe*
+stores every such block. `UdpProbePayloads.ONE_BYTE` (one zero byte) replaced
+it; `NMapScannerEndToEndTest.aUdpPortNothingListensOnIsClosed`. Sending the empty datagram
+before `connect` was tried and dropped: it arrives, but the closed port's ICMP error is then
+lost (loopback, Windows). Linux and macOS not run.
 
 **Still deferred.** An `-O`-style open-port heuristic needs its own flag name (`-O` is rejected
 as nmap's fingerprint flag); a native raw-socket layer for accurate port state; `Checker`'s
