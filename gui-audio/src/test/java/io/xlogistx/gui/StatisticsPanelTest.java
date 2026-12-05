@@ -2,7 +2,11 @@ package io.xlogistx.gui;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.zoxweb.server.util.AppStatistics;
+import org.zoxweb.shared.data.VMInfo;
 import org.zoxweb.shared.util.GetNameDescriptionDisplay;
+import org.zoxweb.shared.util.NVDouble;
+import org.zoxweb.shared.util.NamedValue;
 import org.zoxweb.shared.util.NVGenericMap;
 import org.zoxweb.shared.util.NVPair;
 
@@ -19,20 +23,19 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * {@link StatisticsPanel} shows whatever an application hands it: tiles, blocks and a table
- * built from the first reading, values following the next ones, the page built again only when
- * its shape changes, and the last figures kept when the source fails. With {@code -Drender.dir}
- * the page is painted.
+ * {@link StatisticsPanel} draws the generic part by itself from a snapshot (memory, processor,
+ * the application and background task lists) and, after it, what the application added to the
+ * snapshot's properties: a big figure, a labelled list, a table. Values follow the next
+ * snapshot, the page is built again only when its shape changes, and the last figures stay
+ * when the source fails. With {@code -Drender.dir} the page is painted.
  */
 class StatisticsPanelTest {
 
     /** An application's own texts, as it would keep them. */
     enum Text implements GetNameDescriptionDisplay {
         PAGE("stats", "Statistics", "What the application is using right now"),
-        DISK("stats.disk", "Disk", "Space used on the data disk"),
         JOBS("stats.jobs", "Jobs", "Jobs running"),
         QUEUE("stats.queue", "Queue", "The work waiting"),
-        WORKERS("stats.workers", "Workers", "The workers"),
         CLIENTS("stats.clients", "Clients", "Who is connected"),
         CLIENTS_NONE("stats.clients.empty", "none", "No client is connected"),
         CLIENT("client", "Client", "Column"),
@@ -67,69 +70,106 @@ class StatisticsPanelTest {
         System.setProperty("java.awt.headless", "true");
     }
 
-    /** One reading, as an application builds it: zoxweb values only. */
-    private static NVGenericMap reading(double disk, String jobs, String waiting, String[]... clients) {
-        NVGenericMap data = new NVGenericMap("reading");
-        data.add(StatisticsPanel.tile("stats.disk", Math.round(disk * 100) + "%", "of 500 GB", disk));
-        data.add(StatisticsPanel.tile("stats.jobs", jobs, null, -1));
-        data.add(new NVGenericMap("stats.queue").build(new NVPair("Waiting", waiting)).build(new NVPair("Oldest", "12 s")));
-        data.add(new NVGenericMap("stats.workers").build(new NVPair("Busy", "3 of 8")));
+    /** A snapshot with fixed memory and load, and what an application adds to its properties. */
+    private static VMInfo snapshot(double load, String jobs, String waiting, String[]... clients) {
+        VMInfo info = AppStatistics.runtime();
+        info.setCoreCount(8);
+        info.setUsedMemory(512L * 1024 * 1024);
+        info.setTotalMemory(1024L * 1024 * 1024);
+        info.setMaxMemory(2048L * 1024 * 1024);
+        info.getProperties().add(new NVDouble(AppStatistics.CPU_LOAD, load));
+        if (jobs == null) return info;
+        NVGenericMap properties = info.getProperties();
+        properties.add(StatisticsPanel.tile("stats.jobs", jobs, "running", -1));
+        properties.add(new NVGenericMap("stats.queue").build(new NVPair("Waiting", waiting)).build(new NVPair("Oldest", "12 s")));
+        properties.add(new NVGenericMap("raw").build(new NVPair("internal", "x")));
         List<NVGenericMap> rows = new ArrayList<NVGenericMap>();
         for (String[] c : clients) rows.add(new NVGenericMap(c[0]).build("client", c[0]).build("address", c[1]));
-        data.add(StatisticsPanel.table("stats.clients", Arrays.asList("client", "address"), rows));
-        return data;
+        properties.add(StatisticsPanel.table("stats.clients", Arrays.asList("client", "address"), rows));
+        return info;
     }
 
     @Test
-    void thePageShowsTheReadingAndFollowsTheNextOne() throws Exception {
+    void anApplicationThatAddsNothingHasTheGenericPage() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            AtomicReference<NVGenericMap> data = new AtomicReference<NVGenericMap>(reading(0.4, "2", "17", new String[]{"alpha", "10.0.0.5"}, new String[]{"beta", "10.0.0.6"}));
-            StatisticsPanel panel = new StatisticsPanel(Text.PAGE, data::get, Text.values());
+            StatisticsPanel panel = new StatisticsPanel(Text.PAGE, () -> snapshot(0.25, null, null));
+            assertEquals("512.0 MB", this.<JLabel>find(panel, StatisticsPanel.MEMORY).getText());
+            assertEquals("of 2.00 GB allowed", this.<JLabel>find(panel, StatisticsPanel.MEMORY + ".note").getText());
+            assertEquals(250, this.<JProgressBar>find(panel, StatisticsPanel.MEMORY + ".bar").getValue());
+            assertEquals("25%", this.<JLabel>find(panel, StatisticsPanel.PROCESSOR).getText());
+            assertEquals("2.0 of 8 cores", this.<JLabel>find(panel, StatisticsPanel.PROCESSOR + ".note").getText());
+            assertNotNull(find(panel, StatisticsPanel.APPLICATION));
+            assertNotNull(find(panel, StatisticsPanel.TASKS));
+            render(panel, "statistics-generic.png");
+
+            NVGenericMap reading = StatisticsPanel.reading(snapshot(0.25, null, null), null);
+            assertEquals(Arrays.asList(StatisticsPanel.MEMORY, StatisticsPanel.PROCESSOR, StatisticsPanel.APPLICATION, StatisticsPanel.TASKS),
+                    Arrays.asList(reading.getAllNames()));
+            NVGenericMap application = reading.getNV(StatisticsPanel.APPLICATION);
+            for (String line : new String[]{"Memory in use", "Memory limit", "Processor cores", "Threads", "Running for"}) {
+                assertNotNull(application.get(line), line);
+            }
+            assertNull(application.get("Task workers"), "a task figure is in its own list");
+            assertNotNull(reading.<NVGenericMap>getNV(StatisticsPanel.TASKS).get("Task workers"));
+            // no load known: no bar
+            NVGenericMap unknown = StatisticsPanel.reading(snapshot(-1, null, null), null);
+            assertEquals("Not available", unknown.<NamedValue<String>>getNV(StatisticsPanel.PROCESSOR).getValue());
+        });
+    }
+
+    @Test
+    void whatTheApplicationAddsIsShownAfterTheGenericPart() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            AtomicReference<VMInfo> info = new AtomicReference<VMInfo>(snapshot(0.4, "2", "17", new String[]{"alpha", "10.0.0.5"}, new String[]{"beta", "10.0.0.6"}));
+            StatisticsPanel panel = new StatisticsPanel(Text.PAGE, info::get, Text.values());
             assertEquals("stats", panel.getName());
-            JLabel disk = find(panel, "stats.disk");
-            assertEquals("40%", disk.getText());
-            assertEquals("of 500 GB", this.<JLabel>find(panel, "stats.disk.note").getText());
-            JProgressBar bar = find(panel, "stats.disk.bar");
-            assertEquals(400, bar.getValue());
+            JLabel jobs = find(panel, "stats.jobs");
+            assertEquals("2", jobs.getText());
+            assertEquals("running", this.<JLabel>find(panel, "stats.jobs.note").getText());
             assertFalse(this.<JProgressBar>find(panel, "stats.jobs.bar").isVisible(), "no share, no bar");
-            assertNotNull(find(panel, "stats.queue"));
+            assertNotNull(find(panel, StatisticsPanel.MEMORY), "the generic part is still there");
+            assertNotNull(find(panel, "stats.queue"), "a nested map with a label is a list");
+            assertNull(find(panel, "raw"), "a nested map without a label is not shown");
             JTable table = find(panel, "stats.clients");
             assertEquals(2, table.getRowCount());
             assertEquals("Address", table.getColumnName(1), "the heading is the column's label");
             assertEquals("10.0.0.6", table.getValueAt(1, 1));
             assertFalse(table.isCellEditable(0, 0));
             assertEquals("2", this.<JLabel>find(panel, "stats.clients.count").getText());
-            render(panel, "statistics-generic.png");
+            render(panel, "statistics-with-additions.png");
 
-            // the next reading changes values only: the same components show it
-            data.set(reading(0.95, "0", "0"));
+            // the application's additions are not repeated in the generic list
+            NVGenericMap application = StatisticsPanel.reading(info.get(), Arrays.asList("stats.queue")).getNV(StatisticsPanel.APPLICATION);
+            for (String name : application.getAllNames()) {
+                assertFalse(name.toLowerCase().contains("stats") || name.toLowerCase().contains("raw"), name);
+            }
+
+            // the next snapshot changes values only: the same components show it
+            info.set(snapshot(0.95, "0", "0"));
             panel.refresh();
-            assertSame(disk, find(panel, "stats.disk"), "a new value builds nothing again");
-            assertEquals("95%", disk.getText());
+            assertSame(jobs, find(panel, "stats.jobs"), "a new value builds nothing again");
+            assertEquals("0", jobs.getText());
+            JProgressBar bar = find(panel, StatisticsPanel.PROCESSOR + ".bar");
             assertEquals(950, bar.getValue());
             assertEquals(UITokens.danger(), bar.getForeground());
             assertEquals(0, table.getRowCount());
             assertEquals("none", this.<JLabel>find(panel, "stats.clients.count").getText());
 
             // a source that fails or has nothing leaves the last figures up
-            data.set(null);
+            info.set(null);
             panel.refresh();
-            assertEquals("95%", disk.getText());
+            assertEquals("0", jobs.getText());
             StatisticsPanel failing = new StatisticsPanel(Text.PAGE, () -> {
-                throw new IllegalStateException("no reading");
+                throw new IllegalStateException("no snapshot");
             });
-            assertNull(find(failing, "stats.disk"), "nothing to show yet, and no failure");
+            assertNull(find(failing, StatisticsPanel.MEMORY), "nothing to show yet, and no failure");
 
-            // another shape: the page is built again, without a table
-            NVGenericMap other = new NVGenericMap("reading");
-            other.add(StatisticsPanel.tile("stats.jobs", "5", "running", -1));
-            other.add(StatisticsPanel.tile("unlabelled", "1", null, -1));
-            data.set(other);
+            // another shape: the page is built again, without the additions
+            info.set(snapshot(0.1, null, null));
             panel.refresh();
-            assertNull(find(panel, "stats.disk"));
+            assertNull(find(panel, "stats.jobs"));
             assertNull(find(panel, "stats.clients"));
-            assertEquals("5", this.<JLabel>find(panel, "stats.jobs").getText());
-            assertNotNull(find(panel, "unlabelled"), "an entry without a label is shown under its own name");
+            assertNotNull(find(panel, StatisticsPanel.MEMORY));
         });
     }
 

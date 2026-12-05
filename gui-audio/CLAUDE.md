@@ -291,29 +291,41 @@ don't*. All Java 8, all colours through `UITokens`, so a FlatLaf theme restyles 
   to a line in the Scan form's first render. Java 8 source like the rest of the module.
   `TextAreaWidgetTest` (3, headless).
 - `StatisticsPanel` (2026-12-05, moved here from no-sneak; its maintainer: "move the panel to
-  gui-audio" so other applications reuse it): a read-only page of live figures in the
-  `PagePanel` frame and the `UITokens` look. **It has no data classes of its own** (the
-  maintainer, the same day: "replace Tile, Group, Table and Data with zoxweb types too"):
-  `new StatisticsPanel(page, Supplier<NVGenericMap>, labels…)` (an `int` after the supplier
-  sets the period, 1 s by default), and one reading is a zoxweb `NVGenericMap` whose entries
-  are, in order: a `NamedValue<String>` = a **tile** (value = the figure, properties `note`
-  and `share`, 0..1 for a thin bar that turns amber from 0.75 and red from 0.9, negative or
-  absent for none; `StatisticsPanel.tile(name, value, note, share)` builds one); a nested
-  `NVGenericMap` = a **block** (each entry a line, name = label, value = text, so
-  `AppStatistics.rows` go in as they are); a `NamedValue<NVGenericMapList>` = the **table**
-  (property `columns`, an `NVStringList` of cell keys; each row a map from key to value;
-  `StatisticsPanel.table(name, columns, rows)`). The words are not data: the `labels`
-  (zoxweb `GetNameDescriptionDisplay`, usually an application's enum `values()`) name each
-  tile, block, table and column **by the entry's name** (display name = text, description =
-  tooltip; no label = the entry's own name), and the label `<table name>.empty` is what the
-  count reads with no row. Component names: a tile's value label is the tile's name (with
-  `.note` and `.bar`), a block and the table are their names, the count is `<table>.count`.
-  The page is built from the first reading and built again only when its shape changes (the
-  tile names, the block names, the table and its columns); a new value only sets text. It
-  reads on a Swing timer while it is on screen, on the event thread, so the source must
-  answer at once; a source that throws or returns null leaves the last figures up. A value
-  is never cut: it keeps its width and the label gives way. Java 8 source.
-  `StatisticsPanelTest` (1, headless; paints `statistics-generic.png` with `-Drender.dir`).
+  gui-audio" so other applications reuse it): a read-only page of an application's live
+  figures in the `PagePanel` frame and the `UITokens` look.
+  `new StatisticsPanel(page, Supplier<VMInfo>, labels…)` (an `int` after the supplier sets the
+  period, 1 s by default); the snapshot is zoxweb-core's `VMInfo`, usually
+  `AppStatistics.runtime()`. **Two parts, by the maintainer's rule** ("the whole idea of app
+  statistics, so it have a NV generic map addition, is to add customization per application"):
+  - **The generic part is drawn by the panel itself**, the same for every application: the
+    big figures `MEMORY` (in use, with its share of the limit as a thin bar) and `PROCESSOR`,
+    and the lists `APPLICATION` (`AppStatistics.rows` over the object's fields and plain
+    properties) and `TASKS` (the `task-processor` / `task-scheduler` maps through `rowsOf`).
+    Their words are constants of the panel. `new StatisticsPanel(page, AppStatistics::runtime)`
+    is a complete page.
+  - **The application's own part is what it adds to `VMInfo.getProperties()`**, shown after
+    the generic part: a `NamedValue<String>` = one more big figure (properties `note` and
+    `share`, 0..1 for a bar that turns amber from 0.75 and red from 0.9, negative or absent
+    for none; `StatisticsPanel.tile(name, value, note, share)` builds one); a nested
+    `NVGenericMap` **that has a label** = one more titled list, a line per entry (name =
+    label, value = text), while a nested map without a label is raw data and is not shown;
+    a `NamedValue<NVGenericMapList>` = the table at the bottom (property `columns`, an
+    `NVStringList` of cell keys, each row a map from key to value;
+    `StatisticsPanel.table(name, columns, rows)`).
+  The words of the application's part are the `labels` (zoxweb `GetNameDescriptionDisplay`,
+  usually an enum's `values()`), found **by the entry's name** (display name = text,
+  description = tooltip); `<table name>.empty` is what the count reads with no row; a label
+  named like a generic entry replaces its words. The panel has no data classes of its own.
+  `StatisticsPanel.reading(info, lists)` (static, no Swing) is the page's content as one map
+  in display order, for tests. Component names: a big figure's value label is the entry's
+  name (with `.note` and `.bar`), a list and the table are their names, the count is
+  `<table>.count`. The page is built from the first snapshot and built again only when its
+  shape changes; a new value only sets text. It reads on a Swing timer while it is on
+  screen, on the event thread, so the source must answer at once; a source that throws or
+  returns null leaves the last figures up. A value is never cut: it keeps its width and the
+  label gives way. Java 8 source. `StatisticsPanelTest` (2, headless; paints
+  `statistics-generic.png` and `statistics-with-additions.png` with `-Drender.dir`). Users:
+  no-sneak (`StatisticsModel.add`) and JSSH (`StatisticsDialog.add`).
 
 **Icons on a dark look and feel (2026-11-12, no-sneak's maintainer: "fix the choose button
 icon and all other icons in dark theme").** Every bundled svg is one `#5A5A5A` stroke, so an

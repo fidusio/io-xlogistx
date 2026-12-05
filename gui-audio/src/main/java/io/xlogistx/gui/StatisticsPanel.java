@@ -2,6 +2,8 @@ package io.xlogistx.gui;
 
 import net.miginfocom.swing.MigLayout;
 import org.zoxweb.shared.util.Const;
+import org.zoxweb.server.util.AppStatistics;
+import org.zoxweb.shared.data.VMInfo;
 import org.zoxweb.shared.util.GetNameDescriptionDisplay;
 import org.zoxweb.shared.util.GetNameValue;
 import org.zoxweb.shared.util.NVDouble;
@@ -14,41 +16,72 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * A read-only page of live figures (2026-12-05, moved here from no-sneak so any application can
- * show its own): a row of headline tiles, a row of titled blocks of label / value lines and an
- * optional table, in the {@link PagePanel} frame and the {@link UITokens} look. The panel knows
- * nothing about what the figures mean, and it has no data classes of its own: one reading is a
- * zoxweb {@link NVGenericMap}, read again on a timer while the panel is on screen, whose
- * entries are, in order:
- * <ul>
- * <li>a {@link NamedValue} with a string value: a <b>tile</b>. The value is the figure; its
- * properties carry {@link #NOTE} and {@link #SHARE} ({@link #tile} builds one);</li>
- * <li>a nested {@link NVGenericMap}: a <b>block</b>. Each entry is a line, its name the label
- * and its value the text;</li>
- * <li>a {@link NamedValue} holding an {@link NVGenericMapList}: the <b>table</b> (the first
- * one). Its property {@link #COLUMNS} lists the cell keys and each row maps a key to a value
- * ({@link #table} builds one).</li>
- * </ul>
- * The words shown are not data: the labels given at construction name each tile, block,
- * table and column by the entry's name (display name = the text, description = the tooltip;
- * an entry without a label shows its own name), and the label named
- * {@code <table name>.empty} is what the count reads with no row. A source that throws or
- * returns null leaves the last figures up.
+ * A read-only page of an application's live figures (2026-12-05, moved here from no-sneak so
+ * any application can show its own), in the {@link PagePanel} frame and the {@link UITokens}
+ * look. It reads one zoxweb {@link VMInfo}, usually {@link AppStatistics#runtime()}, again on a
+ * timer while it is on screen.
  *
- * <p>Component names, for tests and harnesses: the page is the page descriptor's name; a tile's
- * value label is the tile's name, its note {@code <name>.note} and its bar {@code <name>.bar};
- * a block is its map's name; the table is its name and its count label {@code <name>.count}.</p>
+ * <p><b>The generic part is drawn by the panel itself</b>, the same for every application: the
+ * big figures {@link #MEMORY} and {@link #PROCESSOR}, and the lists {@link #APPLICATION}
+ * (every line {@link AppStatistics#rows} gives for the object's fields and plain properties) and
+ * {@link #TASKS} (the task processor and scheduler maps). An application that adds nothing
+ * has a complete page: {@code new StatisticsPanel(page, AppStatistics::runtime)}.</p>
+ *
+ * <p><b>The application's own part is what it adds to the object's properties</b>, the
+ * {@link NVGenericMap} of {@link VMInfo#getProperties()}, shown after the generic part:</p>
+ * <ul>
+ * <li>a {@link NamedValue} with a string value: one more <b>big figure</b>. The value is the
+ * figure; its properties carry {@link #NOTE} and {@link #SHARE} ({@link #tile} builds one);</li>
+ * <li>a nested {@link NVGenericMap} <b>that has a label</b>: one more <b>titled list</b>, a
+ * line per entry, its name the label and its value the text. A nested map without a label is
+ * raw data for other readers and is not shown;</li>
+ * <li>a {@link NamedValue} holding an {@link NVGenericMapList}: the <b>table</b> at the bottom
+ * (the first one). Its property {@link #COLUMNS} lists the cell keys and each row maps a key
+ * to a value ({@link #table} builds one).</li>
+ * </ul>
+ * The words of the application's part are the labels given at construction, found by each
+ * entry's name (display name = the text, description = the tooltip); the label named
+ * {@code <table name>.empty} is what the count reads with no row. A label named like a generic
+ * entry replaces its words. A source that throws or returns null leaves the last figures up.
+ *
+ * <p>Component names, for tests and harnesses: the page is the page descriptor's name; a big
+ * figure's value label is the entry's name, its note {@code <name>.note} and its bar
+ * {@code <name>.bar}; a list is its map's name; the table is its name and its count label
+ * {@code <name>.count}.</p>
  */
 public class StatisticsPanel extends JPanel {
 
     /** The usual time between two readings. */
     public static final int REFRESH_MS = Const.TimeInMillis.SECOND.asInt();
+
+    /** The generic big figure: memory in use, against the limit. */
+    public static final String MEMORY = "statistics.memory";
+    /** The generic big figure: the share of the processor in use. */
+    public static final String PROCESSOR = "statistics.processor";
+    /** The generic list: the application's memory, cores, threads and running time. */
+    public static final String APPLICATION = "statistics.application";
+    /** The generic list: the background task queues. */
+    public static final String TASKS = "statistics.tasks";
+
+    private static final String TASK_PROCESSOR = "task-processor", TASK_SCHEDULER = "task-scheduler";
+    // the words of the generic part: {text, tooltip}
+    private static final Map<String, String[]> GENERIC = new HashMap<String, String[]>();
+
+    static {
+        GENERIC.put(MEMORY, new String[]{"Memory in use", "Memory the application holds, against the most it may take"});
+        GENERIC.put(PROCESSOR, new String[]{"Processor", "How much of this machine's processor the application is using"});
+        GENERIC.put(APPLICATION, new String[]{"Application", "Memory, processor and threads of the whole program"});
+        GENERIC.put(TASKS, new String[]{"Background tasks", "The queues the application runs its background work on"});
+    }
 
     /** Property of a tile: the line under its figure, a string. */
     public static final String NOTE = "note";
@@ -74,7 +107,75 @@ public class StatisticsPanel extends JPanel {
         return table;
     }
 
-    private final Supplier<NVGenericMap> source;
+    /**
+     * What the page shows for one snapshot, as one map in display order: the generic big
+     * figures, the application's own, the generic lists, the application's labelled lists and
+     * its table. No Swing, no clock.
+     *
+     * @param info  the snapshot, with whatever the application added to its properties
+     * @param lists the names of the nested maps to show as lists (the names that have a label)
+     */
+    public static NVGenericMap reading(VMInfo info, Collection<String> lists) {
+        NVGenericMap data = new NVGenericMap("statistics");
+
+        long used = info.getUsedMemory(), max = info.getMaxMemory();
+        boolean limited = max > 0 && max != Long.MAX_VALUE;
+        data.add(tile(MEMORY, AppStatistics.formatBytes(used),
+                limited ? "of " + AppStatistics.formatBytes(max) + " allowed" : "no limit set",
+                limited ? Math.max(0, Math.min(1, (double) used / max)) : -1));
+        Object raw = info.getProperties().getValue(AppStatistics.CPU_LOAD);
+        double load = raw instanceof Number ? ((Number) raw).doubleValue() : -1;
+        int cores = info.getCoreCount();
+        if (load < 0 || Double.isNaN(load)) {
+            data.add(tile(PROCESSOR, "Not available", cores + " cores", -1));
+        } else {
+            load = Math.min(1, load);
+            data.add(tile(PROCESSOR, Math.round(load * 100) + "%", String.format(Locale.ROOT, "%.1f of %d cores", load * cores, cores), load));
+        }
+
+        // the application list is read from the object's fields and plain properties only, so
+        // a plain figure added later shows by itself and nothing the application displays
+        // elsewhere on the page is repeated in it
+        VMInfo plain = new VMInfo();
+        plain.setCoreCount(cores);
+        plain.setUsedMemory(used);
+        plain.setTotalMemory(info.getTotalMemory());
+        plain.setMaxMemory(max);
+        NVGenericMap tasks = new NVGenericMap(TASKS);
+        List<GetNameValue<?>> own = new ArrayList<GetNameValue<?>>();
+        for (GetNameValue<?> p : info.getProperties().values()) {
+            if (p instanceof NVGenericMap) {
+                NVGenericMap m = (NVGenericMap) p;
+                if (TASK_PROCESSOR.equals(m.getName()) || TASK_SCHEDULER.equals(m.getName())) {
+                    for (GetNameValue<String> r : AppStatistics.rowsOf(m)) tasks.add(r);
+                } else if (lists != null && lists.contains(m.getName())) {
+                    NVGenericMap list = new NVGenericMap(m.getName());
+                    for (GetNameValue<?> line : m.values()) {
+                        if (!(line instanceof NVGenericMap)) list.add(line);
+                    }
+                    own.add(list);
+                }
+            } else if (p instanceof NamedValue) {
+                own.add(p);
+            } else {
+                plain.getProperties().add(p);
+            }
+        }
+        NVGenericMap application = new NVGenericMap(APPLICATION);
+        for (GetNameValue<String> r : AppStatistics.rows(plain)) application.add(r);
+
+        for (GetNameValue<?> p : own) {
+            if (p instanceof NamedValue && !(p.getValue() instanceof NVGenericMapList)) data.add(p);
+        }
+        data.add(application);
+        if (!tasks.isEmpty()) data.add(tasks);
+        for (GetNameValue<?> p : own) {
+            if (!(p instanceof NamedValue) || p.getValue() instanceof NVGenericMapList) data.add(p);
+        }
+        return data;
+    }
+
+    private final Supplier<VMInfo> source;
     private final PagePanel page;
     private final Map<String, GetNameDescriptionDisplay> labels = new LinkedHashMap<String, GetNameDescriptionDisplay>();
     private final Map<String, TileView> tiles = new LinkedHashMap<String, TileView>();
@@ -86,17 +187,17 @@ public class StatisticsPanel extends JPanel {
     private JLabel tableCount;
 
     /** A page read every second. */
-    public StatisticsPanel(GetNameDescriptionDisplay page, Supplier<NVGenericMap> source, GetNameDescriptionDisplay... labels) {
+    public StatisticsPanel(GetNameDescriptionDisplay page, Supplier<VMInfo> source, GetNameDescriptionDisplay... labels) {
         this(page, source, REFRESH_MS, labels);
     }
 
     /**
      * @param page      name = the panel's name, display name = the title, description = the line under it
-     * @param source    one reading, asked on the event thread: it must answer at once
+     * @param source    the snapshot, asked on the event thread: it must answer at once
      * @param refreshMs the time between two readings
-     * @param labels    the words for the entries of a reading, found by the entry's name
+     * @param labels    the words for what the application added, found by the entry's name
      */
-    public StatisticsPanel(GetNameDescriptionDisplay page, Supplier<NVGenericMap> source, int refreshMs, GetNameDescriptionDisplay... labels) {
+    public StatisticsPanel(GetNameDescriptionDisplay page, Supplier<VMInfo> source, int refreshMs, GetNameDescriptionDisplay... labels) {
         super(new BorderLayout());
         this.source = source;
         if (labels != null) {
@@ -128,11 +229,12 @@ public class StatisticsPanel extends JPanel {
     public void refresh() {
         NVGenericMap data;
         try {
-            data = source.get();
+            VMInfo info = source.get();
+            if (info == null) return;
+            data = reading(info, labels.keySet());
         } catch (RuntimeException e) {
             return;
         }
-        if (data == null) return;
         List<NamedValue<?>> tileData = new ArrayList<NamedValue<?>>();
         List<NVGenericMap> groupData = new ArrayList<NVGenericMap>();
         NamedValue<?> table = null;
@@ -188,12 +290,14 @@ public class StatisticsPanel extends JPanel {
     /** The words for an entry: its label's display name, else {@code fallback}. */
     private String display(String name, String fallback) {
         GetNameDescriptionDisplay l = labels.get(name);
-        return l == null || l.getDisplayName() == null || l.getDisplayName().isEmpty() ? fallback : l.getDisplayName();
+        if (l != null && l.getDisplayName() != null && !l.getDisplayName().isEmpty()) return l.getDisplayName();
+        return GENERIC.containsKey(name) ? GENERIC.get(name)[0] : fallback;
     }
 
     private String tooltip(String name) {
         GetNameDescriptionDisplay l = labels.get(name);
-        return l == null ? null : l.getDescription();
+        if (l != null) return l.getDescription();
+        return GENERIC.containsKey(name) ? GENERIC.get(name)[1] : null;
     }
 
     /** Built from a reading's shape; built again only when the shape changes, never for a new value. */
