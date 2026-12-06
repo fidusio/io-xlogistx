@@ -102,6 +102,23 @@ class StatisticsPanelTest {
             assertNotNull(find(panel, StatisticsPanel.TASKS));
             render(panel, "statistics-generic.png");
 
+            // the refresh rate: one second to start with, the reader picks another
+            JComboBox<Integer> rate = find(panel, "stats" + StatisticsPanel.REFRESH);
+            assertEquals(4, rate.getItemCount());
+            assertEquals(1, rate.getSelectedItem());
+            assertEquals(1000, panel.getRefreshMillis());
+            int[] heard = {0};
+            panel.setOnRefreshChange(ms -> heard[0] = ms);
+            rate.setSelectedItem(5);
+            assertEquals(5000, panel.getRefreshMillis(), "a pick applies at once");
+            assertEquals(5000, heard[0], "and the application hears it");
+            panel.setRefreshMillis(10_000);
+            assertEquals(10, rate.getSelectedItem());
+            assertEquals(5000, heard[0], "a rate set by the application is not reported back to it");
+            panel.setRefreshMillis(4200);
+            assertEquals(5, rate.getSelectedItem(), "the nearest offered rate");
+            assertEquals(3000, new StatisticsPanel(Text.PAGE, () -> snapshot(0.25, null, null), 3000).getRefreshMillis());
+
             NVGenericMap reading = StatisticsPanel.reading(snapshot(0.25, null, null), null);
             assertEquals(Arrays.asList(StatisticsPanel.MEMORY, StatisticsPanel.PROCESSOR, StatisticsPanel.APPLICATION, StatisticsPanel.TASKS),
                     Arrays.asList(reading.getAllNames()));

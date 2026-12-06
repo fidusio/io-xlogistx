@@ -323,7 +323,13 @@ don't*. All Java 8, all colours through `UITokens`, so a FlatLaf theme restyles 
   shape changes; a new value only sets text. It reads on a Swing timer while it is on
   screen, on the event thread, so the source must answer at once; a source that throws or
   returns null leaves the last figures up. A value is never cut: it keeps its width and the
-  label gives way. Java 8 source. `StatisticsPanelTest` (2, headless; paints
+  label gives way. **The refresh rate is the reader's choice** (2026-12-05; "a refresh rate
+  like 1 second, 3 seconds, 5 seconds, and 10 seconds … so it doesn't have to refresh every
+  second"): a box on the title's line, *Refresh every*, offers `REFRESH_SECONDS` = 1, 3, 5,
+  10 (component name `<page name>.refresh`) and a pick applies at once. `getRefreshMillis()`
+  / `setRefreshMillis(ms)` (the nearest offered rate) are the API, and
+  `setOnRefreshChange(IntConsumer)` tells an application that wants to remember a pick; a
+  rate set by the application is not reported back. Java 8 source. `StatisticsPanelTest` (2, headless; paints
   `statistics-generic.png` and `statistics-with-additions.png` with `-Drender.dir`). Users:
   no-sneak (`StatisticsModel.add`) and JSSH (`StatisticsDialog.add`).
 

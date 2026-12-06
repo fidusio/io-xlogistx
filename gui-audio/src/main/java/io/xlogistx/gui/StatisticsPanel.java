@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 /**
@@ -53,6 +54,10 @@ import java.util.function.Supplier;
  * {@code <table name>.empty} is what the count reads with no row. A label named like a generic
  * entry replaces its words. A source that throws or returns null leaves the last figures up.
  *
+ * <p>The refresh rate is the reader's choice: a box on the title's line offers
+ * {@link #REFRESH_SECONDS} (1, 3, 5 and 10 seconds) and a pick applies at once.
+ * {@link #setOnRefreshChange} tells an application that wants to remember it.</p>
+ *
  * <p>Component names, for tests and harnesses: the page is the page descriptor's name; a big
  * figure's value label is the entry's name, its note {@code <name>.note} and its bar
  * {@code <name>.bar}; a list is its map's name; the table is its name and its count label
@@ -62,6 +67,10 @@ public class StatisticsPanel extends JPanel {
 
     /** The usual time between two readings. */
     public static final int REFRESH_MS = Const.TimeInMillis.SECOND.asInt();
+    /** The refresh rates the page offers, in seconds (2026-12-05; "like 1 second, 3 seconds, 5 seconds, and 10 seconds"). */
+    public static final int[] REFRESH_SECONDS = {1, 3, 5, 10};
+    /** Added to the page's name: the component name of the refresh rate box. */
+    public static final String REFRESH = ".refresh";
 
     /** The generic big figure: memory in use, against the limit. */
     public static final String MEMORY = "statistics.memory";
@@ -182,6 +191,9 @@ public class StatisticsPanel extends JPanel {
     private final Map<String, GroupView> groups = new LinkedHashMap<String, GroupView>();
     private final List<JComponent> built = new ArrayList<JComponent>();
     private final Timer timer;
+    private final JComboBox<Integer> refreshBox = new JComboBox<Integer>();
+    private IntConsumer onRefreshChange;
+    private boolean settingRefresh;
     private String shape;
     private DefaultTableModel tableModel;
     private JLabel tableCount;
@@ -209,7 +221,66 @@ public class StatisticsPanel extends JPanel {
         timer = new Timer(refreshMs, e -> {
             if (isShowing()) refresh();
         });
+
+        // the refresh rate, on the title's line: a pick applies at once
+        for (int seconds : REFRESH_SECONDS) refreshBox.addItem(seconds);
+        refreshBox.setName(page.getName() + REFRESH);
+        refreshBox.setToolTipText("How often the figures are read again");
+        refreshBox.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
+                String text = value instanceof Integer ? (((Integer) value) == 1 ? "1 second" : value + " seconds") : "";
+                return super.getListCellRendererComponent(list, text, index, selected, focus);
+            }
+        });
+        refreshBox.addActionListener(e -> {
+            Object picked = refreshBox.getSelectedItem();
+            if (settingRefresh || !(picked instanceof Integer)) return;
+            int ms = ((Integer) picked) * Const.TimeInMillis.SECOND.asInt();
+            applyRefresh(ms);
+            if (onRefreshChange != null) onRefreshChange.accept(ms);
+        });
+        JLabel every = new JLabel("Refresh every");
+        every.setForeground(UITokens.muted());
+        this.page.action(every);
+        this.page.action(refreshBox);
+        setRefreshMillis(refreshMs);
         refresh();
+    }
+
+    /** The time between two readings, in milliseconds. */
+    public int getRefreshMillis() {
+        return timer.getDelay();
+    }
+
+    /**
+     * Sets the time between two readings and shows it in the refresh rate box: the offered
+     * rate nearest to {@code refreshMs} is selected when it is not one of them. The change
+     * listener is not told; it hears only a pick made on the page.
+     */
+    public void setRefreshMillis(int refreshMs) {
+        int best = REFRESH_SECONDS[0];
+        for (int seconds : REFRESH_SECONDS) {
+            if (Math.abs(seconds * 1000L - refreshMs) < Math.abs(best * 1000L - refreshMs)) best = seconds;
+        }
+        settingRefresh = true;
+        try {
+            refreshBox.setSelectedItem(best);
+        } finally {
+            settingRefresh = false;
+        }
+        applyRefresh(best * Const.TimeInMillis.SECOND.asInt());
+    }
+
+    /** Who hears, in milliseconds, a refresh rate picked on the page: an application that remembers it. */
+    public void setOnRefreshChange(IntConsumer listener) {
+        this.onRefreshChange = listener;
+    }
+
+    private void applyRefresh(int ms) {
+        timer.setDelay(ms);
+        timer.setInitialDelay(ms);
+        if (timer.isRunning()) timer.restart();
     }
 
     // read only while the panel is on screen
