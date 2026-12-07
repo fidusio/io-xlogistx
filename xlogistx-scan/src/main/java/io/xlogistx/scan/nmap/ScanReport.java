@@ -370,7 +370,11 @@ public final class ScanReport {
                     m.add("pqc", String.valueOf(pr.getPqcStatus()));
                     if (pr.getCertValidity() != null) m.add("certValidity", pr.getCertValidity());
                     if (pr.getCertChainTrust() != null) m.add("certChainTrust", pr.getCertChainTrust());
-                    m.add("grade", Grade.of(pr).toString());
+                    // the verdict as fields (2026-12-07): letter, pqc-readiness, trust-verdict,
+                    // trust-reason and the advisories as a list; it was Grade.toString() in one line
+                    NVGenericMap grade = Grade.of(pr).toNVGenericMap();
+                    grade.setName("grade");
+                    m.add(grade);
                 }
                 NVGenericMap full = pr.toNVGenericMap();
                 full.setName("probe");

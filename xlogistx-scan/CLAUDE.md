@@ -230,7 +230,23 @@ precedence; a trust failure grades **T**, `REVOKED` **F**. `letter()` is awarded
 Cipher tiers in SSL Labs' order: insecure (RC4, NULL, EXPORT, DES, anonymous) caps at **C**, weak
 (static RSA/ECDH key exchange, 3DES) caps at **B**, forward-secret CBC is an advisory only.
 `advisories()` never change the verdict (hostname mismatch; PQC key exchange under a classical
-signature). Pinned by `GradeTest`.
+signature). **Obsolete certificate warnings (2026-12-07):** three more advisories, read from the
+leaf's recorded facts — a valid certificate with 30 days or fewer left (`EXPIRING_SOON_DAYS`,
+from `cert-not-after`), a signature hash of SHA-1, MD5 or MD2 (`cert-signature-algorithm`), and
+a small key (RSA under 2048 bits, EC under 224; `cert-public-key-size`). **The last two lower
+the letter** (same day, the maintainer: "lower the grade for weak signature and small key like
+SSL Labs"; `Grade.certificateCap`): an obsolete signature hash or an insecure key (RSA under
+1024 bits, EC under 160) grades **F**, a small key caps at **B**; the cap never raises a worse
+letter, and it grades a shallow probe too (a bad certificate is positive evidence, like a
+negotiated deprecated version). Expiring soon stays an advisory. The trust verdict is not
+touched: SSL Labs reports a SHA-1 leaf as not trusted (T), here it is F with the chain's own
+verdict, so no `TrustVerdict` was added. **The grade in the scan's JSON is fields (same day):** a port's `grade`
+is `Grade.toNVGenericMap()` — `letter` (absent when none is awarded; it was named `grade` until
+that day, in the checker service's output too), `pqc-readiness`, `trust-verdict`, `trust-reason`
+and `advisories` as a list. Before, `ScanReport` wrote `Grade.toString()` there as one line; the
+normal text output and the CSV still do. A report saved earlier keeps the one-line form, which
+the app still reads (it splits that line's advisories on commas, so a new advisory's text is
+kept free of commas). Pinned by `GradeTest`.
 
 **Enumeration budget.** A deep probe opens at most 5 (versions) + 44 (ciphers) + 2 (preference)
 + 10 (groups) (+ up to 10 ranking steps) child connections, bounded by

@@ -472,7 +472,7 @@ public class GradeTest {
         NVGenericMap m = Grade.of(healthy()
                 .certHostname(false, "mismatch")
                 .build()).toNVGenericMap();
-        assertEquals("A", m.getValue("grade"));
+        assertEquals("A", m.getValue("letter"));
         assertEquals("PQC_READY", m.getValue("pqc-readiness"));
         assertEquals("TRUSTED", m.getValue("trust-verdict"));
         assertNotNull(m.getValue("trust-reason"));
@@ -483,7 +483,7 @@ public class GradeTest {
     public void nonTlsResultOmitsTheLetterButStillRenders() {
         NVGenericMap m = Grade.of(ProbeResult.builder("h", 22, "tcp").service("ssh").build())
                 .toNVGenericMap();
-        assertNull(m.get("grade"));
+        assertNull(m.get("letter"));
         assertEquals("UNKNOWN", m.getValue("trust-verdict"));
     }
 
@@ -571,6 +571,74 @@ public class GradeTest {
 
         assertFalse(advised(Grade.of(healthy().certChainTrust("UNKNOWN", "no store").build()), "Root CA"),
                 "a soft UNKNOWN chain result is not a finding");
+    }
+
+    // ==================== Obsolete certificate warnings ====================
+
+    @Test
+    public void aCertificateExpiringWithin30DaysIsAdvised() {
+        String in10 = java.time.Instant.now().plus(java.time.Duration.ofDays(10).plusHours(1)).toString();
+        Grade soon = Grade.of(healthy().certNotAfter(in10).build());
+        assertTrue(advised(soon, "expires in 10 days") && advised(soon, in10), soon.advisories().toString());
+        assertEquals("A", soon.letter(), "a warning only: the letter does not move");
+        assertEquals(Grade.TrustVerdict.TRUSTED, soon.verdict());
+
+        String in30 = java.time.Instant.now().plus(java.time.Duration.ofDays(30).plusHours(1)).toString();
+        assertTrue(advised(Grade.of(healthy().certNotAfter(in30).build()), "expires in 30 days"));
+
+        String in31 = java.time.Instant.now().plus(java.time.Duration.ofDays(31).plusHours(1)).toString();
+        assertFalse(advised(Grade.of(healthy().certNotAfter(in31).build()), "expires in"));
+
+        Grade expired = Grade.of(healthy().certValidity("EXPIRED").certNotAfter("2025-01-01T00:00:00Z").build());
+        assertFalse(advised(expired, "expires in"), "an expired certificate is reported as expired, once");
+        assertFalse(advised(Grade.of(healthy().certNotAfter("not a date").build()), "expires in"));
+    }
+
+    @Test
+    public void anObsoleteSignatureHashIsAdvised() {
+        Grade sha1 = Grade.of(healthy().certKeyAnalysis("RSA", "SHA1withRSA", "RSA", 2048, false).build());
+        assertTrue(advised(sha1, "obsolete hash (SHA1withRSA)"), sha1.advisories().toString());
+        assertEquals("F", sha1.letter(), "an obsolete signature hash grades F");
+        assertEquals(Grade.TrustVerdict.TRUSTED, sha1.verdict(), "the chain still anchors");
+        Grade md5 = Grade.of(healthy().certKeyAnalysis("RSA", "MD5withRSA", "RSA", 2048, false).build());
+        assertTrue(advised(md5, "obsolete hash (MD5withRSA)"));
+        assertEquals("F", md5.letter());
+        assertEquals("A", Grade.of(healthy().certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 2048, false)
+                .build()).letter());
+        assertFalse(advised(Grade.of(healthy().certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 2048, false).build()),
+                "obsolete hash"));
+        assertFalse(advised(Grade.of(healthy().certKeyAnalysis("ECDSA", "SHA384withECDSA", "ECDSA", 256, false)
+                .build()), "obsolete hash"));
+    }
+
+    @Test
+    public void aSmallCertificateKeyIsAdvised() {
+        Grade rsa1024 = Grade.of(healthy().certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 1024, false).build());
+        assertTrue(advised(rsa1024, "too small (RSA 1024 bits)"), rsa1024.advisories().toString());
+        assertEquals("B", rsa1024.letter(), "a small key caps at B");
+        assertEquals("F", Grade.of(healthy().certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 512, false)
+                .build()).letter(), "an insecure key grades F");
+        assertEquals("B", Grade.of(healthy().certKeyAnalysis("ECDSA", "SHA256withECDSA", "ECDSA", 192, false)
+                .build()).letter());
+        assertEquals("A", Grade.of(healthy().certKeyAnalysis("ECDSA", "SHA256withECDSA", "ECDSA", 256, false)
+                .build()).letter());
+        assertEquals("C", Grade.of(healthy().addProtocolVersion("TLSv1.0")
+                .certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 1024, false).build()).letter(),
+                "the cap never raises a worse letter");
+        // a shallow probe (no version enumeration) earns no letter, but a bad certificate is evidence
+        ProbeResult shallow = ProbeResult.builder("example.com", 443, "tcp").service("https")
+                .tlsState(ProbeResult.TlsState.DIRECT_TLS).tlsVersion("TLSv1.3")
+                .certValidity("VALID").certChainTrust("TRUSTED", "ok")
+                .certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 1024, false).complete(true).build();
+        assertEquals("B", Grade.of(shallow).letter());
+        assertFalse(advised(Grade.of(healthy().certKeyAnalysis("RSA", "SHA256withRSA", "RSA", 2048, false).build()),
+                "too small"));
+        assertTrue(advised(Grade.of(healthy().certKeyAnalysis("ECDSA", "SHA256withECDSA", "ECDSA", 192, false)
+                .build()), "too small (EC 192 bits)"));
+        assertFalse(advised(Grade.of(healthy().certKeyAnalysis("ECDSA", "SHA256withECDSA", "ECDSA", 256, false)
+                .build()), "too small"), "an EC key of 256 bits is not an RSA key of 256 bits");
+        assertFalse(advised(Grade.of(healthy().certKeyAnalysis("PQC_SIGNATURE", "ML-DSA-65", "PQC_SIGNATURE",
+                15616, true).build()), "too small"));
     }
 
     @Test

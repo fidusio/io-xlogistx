@@ -329,8 +329,18 @@ don't*. All Java 8, all colours through `UITokens`, so a FlatLaf theme restyles 
   10 (component name `<page name>.refresh`) and a pick applies at once. `getRefreshMillis()`
   / `setRefreshMillis(ms)` (the nearest offered rate) are the API, and
   `setOnRefreshChange(IntConsumer)` tells an application that wants to remember a pick; a
-  rate set by the application is not reported back. Java 8 source. `StatisticsPanelTest` (2, headless; paints
-  `statistics-generic.png` and `statistics-with-additions.png` with `-Drender.dir`). Users:
+  rate set by the application is not reported back. **A Free memory button is part of the panel**
+  (2026-12-07; no-sneak's maintainer, after it was first built as an add-on there: "move it to
+  gui-audio as permanent add-on"): after the refresh box on every application's page (component
+  names `<page name>.freeMemory` and `<page name>.freeMemory.status`). A press runs
+  zoxweb-core's `RuntimeUtil.invokeGC()` on a `SwingWorker` with the button disabled, writes
+  *Freed 40.0 MB: 210.0 MB in use before, 170.0 MB now.* or *Nothing to free: 170.0 MB in use.*
+  beside it (`memoryResult`; the readings are `RuntimeUtil.vmSnapshot().getUsedMemory()`), and
+  calls `refresh()` so the Memory figure follows at once. `setMemoryActions(used, collect)`
+  replaces the two calls, for a test. JSSH's window gets the button with its next build.
+  Java 8 source. `StatisticsPanelTest` (3, headless; paints
+  `statistics-generic.png`, `statistics-with-additions.png` and `statistics-free-memory.png`
+  with `-Drender.dir`). Users:
   no-sneak (`StatisticsModel.add`) and JSSH (`StatisticsDialog.add`).
 
 **Icons on a dark look and feel (2026-11-12, no-sneak's maintainer: "fix the choose button

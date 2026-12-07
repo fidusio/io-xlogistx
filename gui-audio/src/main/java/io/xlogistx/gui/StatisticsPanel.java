@@ -3,6 +3,7 @@ package io.xlogistx.gui;
 import net.miginfocom.swing.MigLayout;
 import org.zoxweb.shared.util.Const;
 import org.zoxweb.server.util.AppStatistics;
+import org.zoxweb.server.util.RuntimeUtil;
 import org.zoxweb.shared.data.VMInfo;
 import org.zoxweb.shared.util.GetNameDescriptionDisplay;
 import org.zoxweb.shared.util.GetNameValue;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.IntConsumer;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -58,6 +60,11 @@ import java.util.function.Supplier;
  * {@link #REFRESH_SECONDS} (1, 3, 5 and 10 seconds) and a pick applies at once.
  * {@link #setOnRefreshChange} tells an application that wants to remember it.</p>
  *
+ * <p>A <b>Free memory</b> button follows the box on every application's page (2026-12-07): a
+ * press runs {@link RuntimeUtil#invokeGC()} off the event thread, says beside the button how
+ * much was in use before and after, and reads the figures again at once. Everything else on
+ * the page is read-only.</p>
+ *
  * <p>Component names, for tests and harnesses: the page is the page descriptor's name; a big
  * figure's value label is the entry's name, its note {@code <name>.note} and its bar
  * {@code <name>.bar}; a list is its map's name; the table is its name and its count label
@@ -71,6 +78,10 @@ public class StatisticsPanel extends JPanel {
     public static final int[] REFRESH_SECONDS = {1, 3, 5, 10};
     /** Added to the page's name: the component name of the refresh rate box. */
     public static final String REFRESH = ".refresh";
+    /** Suffix of the Free memory button's component name, after the page's name (2026-12-07). */
+    public static final String FREE_MEMORY = ".freeMemory";
+    /** Suffix of the component name of the line that says what a Free memory press released. */
+    public static final String FREE_MEMORY_STATUS = ".freeMemory.status";
 
     /** The generic big figure: memory in use, against the limit. */
     public static final String MEMORY = "statistics.memory";
@@ -194,6 +205,10 @@ public class StatisticsPanel extends JPanel {
     private final JComboBox<Integer> refreshBox = new JComboBox<Integer>();
     private IntConsumer onRefreshChange;
     private boolean settingRefresh;
+    private final JButton freeMemory = new JButton("Free memory");
+    private final JLabel freeMemoryStatus = new JLabel();
+    private LongSupplier memoryUsed = () -> RuntimeUtil.vmSnapshot().getUsedMemory();
+    private Runnable memoryCollect = RuntimeUtil::invokeGC;
     private String shape;
     private DefaultTableModel tableModel;
     private JLabel tableCount;
@@ -244,8 +259,68 @@ public class StatisticsPanel extends JPanel {
         every.setForeground(UITokens.muted());
         this.page.action(every);
         this.page.action(refreshBox);
+
+        // Free memory, after the refresh rate: part of every application's page
+        freeMemory.setName(page.getName() + FREE_MEMORY);
+        freeMemory.setToolTipText("Ask Java to release the memory nothing uses any more, now. Nothing is closed or lost.");
+        freeMemory.addActionListener(e -> freeMemory());
+        freeMemoryStatus.setName(page.getName() + FREE_MEMORY_STATUS);
+        freeMemoryStatus.setForeground(UITokens.muted());
+        this.page.action(freeMemory);
+        this.page.action(freeMemoryStatus);
         setRefreshMillis(refreshMs);
         refresh();
+    }
+
+    /**
+     * What the Free memory button reads and runs; zoxweb-core's {@link RuntimeUtil} unless a
+     * test or an application with its own way sets them.
+     *
+     * @param used    the memory in use, in bytes, read before and after a collection
+     * @param collect the collection, run off the event thread
+     */
+    public void setMemoryActions(LongSupplier used, Runnable collect) {
+        this.memoryUsed = used;
+        this.memoryCollect = collect;
+    }
+
+    // A press: read, collect off the event thread with the button disabled, read again, say
+    // the outcome and show the figures at once.
+    private void freeMemory() {
+        final LongSupplier used = memoryUsed;
+        final Runnable collect = memoryCollect;
+        final long before = used.getAsLong();
+        freeMemory.setEnabled(false);
+        freeMemoryStatus.setText("Freeing memory…");
+        new SwingWorker<Long, Void>() {
+            @Override
+            protected Long doInBackground() {
+                collect.run();
+                return used.getAsLong();
+            }
+
+            @Override
+            protected void done() {
+                freeMemory.setEnabled(true);
+                long after;
+                try {
+                    after = get();
+                } catch (Exception e) {
+                    after = used.getAsLong();
+                }
+                freeMemoryStatus.setText(memoryResult(before, after));
+                refresh();
+            }
+        }.execute();
+    }
+
+    /** What the page says after a collection: what was freed, or that nothing was (a figure that grew is never reported as freed). */
+    static String memoryResult(long before, long after) {
+        long freed = before - after;
+        return freed > 0
+                ? "Freed " + AppStatistics.formatBytes(freed) + ": " + AppStatistics.formatBytes(before)
+                        + " in use before, " + AppStatistics.formatBytes(after) + " now."
+                : "Nothing to free: " + AppStatistics.formatBytes(after) + " in use.";
     }
 
     /** The time between two readings, in milliseconds. */

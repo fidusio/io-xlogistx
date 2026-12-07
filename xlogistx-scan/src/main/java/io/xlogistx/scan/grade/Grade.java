@@ -17,7 +17,11 @@ import java.util.List;
  * SSLv3; {@code C}/{@code B} when deprecated TLS 1.0/1.1 are accepted; an insecure suite
  * (RC4, NULL, EXPORT, single DES, anonymous kx) caps at {@code C}; a weak suite (static-RSA
  * key exchange, i.e. no forward secrecy, or 3DES) caps at {@code B}; a forward-secret CBC
- * suite is an advisory only; otherwise {@code A}. See {@link CipherPosture}.
+ * suite is an advisory only; otherwise {@code A}. See {@link CipherPosture}. A certificate
+ * signed with SHA-1, MD5 or MD2, or with an insecure key (RSA under 1024 bits, EC under 160),
+ * grades {@code F}; a small key (RSA under 2048 bits, EC under 224) caps at {@code B}; one that
+ * expires within {@link #EXPIRING_SOON_DAYS} days is an advisory only. See
+ * {@link #certificateCap}.
  * <p>
  * A letter is only awarded on evidence. {@code A} requires that the protocol-version
  * enumeration actually ran ({@code enumerate-versions}); a shallow probe that merely
@@ -99,7 +103,7 @@ public final class Grade {
     /** Render the derived verdict for an API response, alongside the recorded facts. */
     public NVGenericMap toNVGenericMap() {
         NVGenericMap nvgm = new NVGenericMap("Grade");
-        if (letter != null) nvgm.add("grade", letter);
+        if (letter != null) nvgm.add("letter", letter);
         nvgm.add("pqc-readiness", pqc.name());
         nvgm.add("trust-verdict", verdict.name());
         if (reason != null) nvgm.add("trust-reason", reason);
@@ -152,6 +156,12 @@ public final class Grade {
             // advisoriesOf — because the defect there is the MAC-then-encrypt construction,
             // not the key exchange, and SSL Labs keeps A for ECDHE + AES-CBC.
             letter = letter == null ? "B" : worseOf(letter, "B");
+        }
+        // An obsolete certificate lowers the letter as SSL Labs does (2026-12-07), and like a
+        // deprecated negotiated version it is positive evidence, so it grades a shallow probe too.
+        String certCap = certificateCap(r);
+        if (certCap != null) {
+            letter = letter == null ? certCap : worseOf(letter, certCap);
         }
         boolean anchored = "TRUSTED".equalsIgnoreCase(r.getCertChainTrust());
         return new Grade(letter, pqc,
@@ -213,6 +223,29 @@ public final class Grade {
         } else if ("NOT_YET_VALID".equalsIgnoreCase(r.getCertValidity())) {
             out.add("Certificate is NOT YET VALID (notBefore " + r.getCertNotBefore()
                     + ") - check server clock / issuance");
+        } else {
+            long days = daysLeft(r.getCertNotAfter());
+            if (days >= 0 && days <= EXPIRING_SOON_DAYS) {
+                out.add("Certificate expires in " + days + (days == 1 ? " day" : " days")
+                        + " (notAfter " + r.getCertNotAfter() + ") - renew it");
+            }
+        }
+        // An obsolete certificate: the facts are the leaf's own, so the action is a reissue.
+        String sigAlg = r.getCertSignatureAlgorithm();
+        if (obsoleteSignatureHash(sigAlg)) {
+            out.add("Certificate is signed with an obsolete hash (" + sigAlg
+                    + ") - reissue it with SHA-256 or stronger");
+        }
+        int keySize = r.getCertPublicKeySize();
+        if (keySize > 0) {
+            String keyType = r.getCertPublicKeyType();
+            if ("RSA".equalsIgnoreCase(keyType) && keySize < MIN_RSA_KEY_BITS) {
+                out.add("Certificate public key is too small (RSA " + keySize
+                        + " bits) - reissue it with RSA " + MIN_RSA_KEY_BITS + " or larger or an EC key");
+            } else if ("ECDSA".equalsIgnoreCase(keyType) && keySize < MIN_EC_KEY_BITS) {
+                out.add("Certificate public key is too small (EC " + keySize
+                        + " bits) - reissue it with P-256 or larger");
+            }
         }
         String trust = r.getCertChainTrust();
         if (trust != null && !"TRUSTED".equalsIgnoreCase(trust) && !"UNKNOWN".equalsIgnoreCase(trust)) {
@@ -373,6 +406,62 @@ public final class Grade {
             case CLASSICAL: return Pqc.PQC_CAPABLE;     // TLS 1.3, classical group: upgradeable
             case NOT_READY: return Pqc.CLASSICAL_ONLY;  // TLS <= 1.2: no PQC path on that version
             default: return Pqc.UNKNOWN;
+        }
+    }
+
+    /** A valid certificate with this many days left, or fewer, is reported as expiring soon. */
+    static final int EXPIRING_SOON_DAYS = 30;
+    /** An RSA certificate key under this size is reported as too small. */
+    static final int MIN_RSA_KEY_BITS = 2048;
+    /** An EC certificate key under this size is reported as too small. */
+    static final int MIN_EC_KEY_BITS = 224;
+
+    /** An RSA certificate key under this size is insecure: {@code F}. */
+    static final int INSECURE_RSA_KEY_BITS = 1024;
+    /** An EC certificate key under this size is insecure: {@code F}. */
+    static final int INSECURE_EC_KEY_BITS = 160;
+
+    /** True when the leaf is signed with SHA-1, MD5 or MD2. */
+    private static boolean obsoleteSignatureHash(String sigAlg) {
+        if (sigAlg == null) return false;
+        String u = sigAlg.toUpperCase();
+        return u.contains("SHA1") || u.contains("SHA-1") || u.contains("MD5") || u.contains("MD2");
+    }
+
+    /**
+     * The worst letter the leaf certificate allows, or {@code null} when it sets no limit:
+     * {@code F} for a signature hash of SHA-1, MD5 or MD2 and for an insecure key (RSA under
+     * 1024 bits, EC under 160); {@code B} for a small key (RSA under 2048 bits, EC under 224).
+     * Expiring soon never lowers the letter.
+     */
+    static String certificateCap(ProbeResult r) {
+        if (obsoleteSignatureHash(r.getCertSignatureAlgorithm())) {
+            return "F";
+        }
+        int bits = r.getCertPublicKeySize();
+        if (bits <= 0) return null;
+        String type = r.getCertPublicKeyType();
+        if ("RSA".equalsIgnoreCase(type)) {
+            return bits < INSECURE_RSA_KEY_BITS ? "F" : bits < MIN_RSA_KEY_BITS ? "B" : null;
+        }
+        if ("ECDSA".equalsIgnoreCase(type)) {
+            return bits < INSECURE_EC_KEY_BITS ? "F" : bits < MIN_EC_KEY_BITS ? "B" : null;
+        }
+        return null;
+    }
+
+    /**
+     * Whole days from now to {@code notAfter} (the ISO instant the probe recorded), or -1 when
+     * the date is missing, unreadable or already past.
+     */
+    private static long daysLeft(String notAfter) {
+        if (notAfter == null) return -1;
+        try {
+            long days = java.time.Duration.between(java.time.Instant.now(),
+                    java.time.Instant.parse(notAfter)).toDays();
+            return days < 0 ? -1 : days;
+        } catch (java.time.format.DateTimeParseException e) {
+            return -1;
         }
     }
 

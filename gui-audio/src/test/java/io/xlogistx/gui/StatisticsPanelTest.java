@@ -190,6 +190,48 @@ class StatisticsPanelTest {
         });
     }
 
+    /** The Free memory button every page has (2026-12-07): collect, say what was freed, read the figures again. */
+    @Test
+    void freeMemoryRunsTheCollectionSaysWhatWasFreedAndReadsTheFiguresAgain() throws Exception {
+        final long mb = 1024L * 1024;
+        final AtomicReference<Long> used = new AtomicReference<Long>(210 * mb);
+        final java.util.concurrent.atomic.AtomicInteger collections = new java.util.concurrent.atomic.AtomicInteger();
+        final AtomicReference<StatisticsPanel> built = new AtomicReference<StatisticsPanel>();
+        SwingUtilities.invokeAndWait(() -> {
+            StatisticsPanel panel = new StatisticsPanel(Text.PAGE, () -> {
+                VMInfo info = snapshot(0.25, null, null);
+                info.setUsedMemory(used.get());
+                return info;
+            });
+            panel.setMemoryActions(used::get, () -> {
+                collections.incrementAndGet();
+                used.set(170 * mb);
+            });
+            built.set(panel);
+            JButton free = find(panel, "stats" + StatisticsPanel.FREE_MEMORY);
+            assertEquals("Free memory", free.getText());
+            assertNotNull(free.getToolTipText());
+            assertEquals("", this.<JLabel>find(panel, "stats" + StatisticsPanel.FREE_MEMORY_STATUS).getText());
+            assertEquals("210.0 MB", this.<JLabel>find(panel, StatisticsPanel.MEMORY).getText());
+            free.doClick();
+            assertFalse(free.isEnabled(), "disabled while the collection runs");
+        });
+        final StatisticsPanel panel = built.get();
+        final JButton free = find(panel, "stats" + StatisticsPanel.FREE_MEMORY);
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!free.isEnabled() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        SwingUtilities.invokeAndWait(() -> {
+            assertTrue(free.isEnabled());
+            assertEquals(1, collections.get());
+            assertEquals("Freed 40.0 MB: 210.0 MB in use before, 170.0 MB now.",
+                    this.<JLabel>find(panel, "stats" + StatisticsPanel.FREE_MEMORY_STATUS).getText());
+            assertEquals("170.0 MB", this.<JLabel>find(panel, StatisticsPanel.MEMORY).getText(), "read again at once");
+            render(panel, "statistics-free-memory.png");
+        });
+        assertEquals("Nothing to free: 180.0 MB in use.", StatisticsPanel.memoryResult(170 * mb, 180 * mb),
+                "a figure that grew meanwhile is not reported as freed");
+    }
+
     @SuppressWarnings("unchecked")
     private <T extends JComponent> T find(Container root, String name) {
         for (Component c : root.getComponents()) {
