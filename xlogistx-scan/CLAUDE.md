@@ -248,6 +248,49 @@ normal text output and the CSV still do. A report saved earlier keeps the one-li
 the app still reads (it splits that line's advisories on commas, so a new advisory's text is
 kept free of commas). Pinned by `GradeTest`.
 
+**The bundled `rdp` probe (2026-12-07,** the maintainer's own definition, corrected and
+bundled on request: "add it to the bundled probes"**).** Remote Desktop on 3389, the second
+user of `tls-upgrade` after `postgres-tls`: `connect` with `upgradable`, one X.224 connection
+request offering TLS and CredSSP (`hex:030000130ee000000000000100080003000000`, 19 bytes),
+`expect` on the confirm's negotiation block, then `tls-upgrade` when the server selected TLS
+or CredSSP. Notes: `rdp-tls`, `rdp-tls-handshake-failed`, `rdp-standard-security` (protocol 0,
+or an old server's bare confirm with no negotiation block), `rdp-negotiation-failed`,
+`rdp-other-security`. Two traps the patterns carry: the byte after the response type is a
+**flags** byte that Windows sets (0x0f, 0x1f), so it is matched as any byte — with `\x00`
+there no modern server was recognised; and the confirm's five reference bytes are `[\x00-\xff]`,
+never `.`, which does not match a line-feed byte. It sends nothing after the negotiation: no
+login, no MCS. Limits: `tls-upgrade` records the version and the cipher only, so there are no
+certificate facts, no certificate warnings and no version enumeration for RDP; that needs the
+BC handshake to run after a binary preamble, which is not built. Not port-scoped, like
+`postgres-tls`, so under `-sV` it is a tier-2 candidate on other ports. Checked by the loader
+tests and against hand-built replies; **not run against a live RDP server**.
+
+**The bundled `telnet` probe (same day;** "add the telnet probe to the bundled probes"**).**
+Ports 23 and 2323, priority 60. It only listens: `connect`, then `expect` on what the server
+says first, with no `send` anywhere (`TelnetProbeTest.theProbeOnlyListens`). Two rules: an
+option negotiation at the start, `^\xff[\xfb-\xfe][\x00-\xff]` (IAC WILL / WONT / DO / DONT,
+note `telnet-cleartext`), or a buffer that ends on a prompt, `login:` / `username:` /
+`password:` (note `telnet-cleartext; login-prompt`). The finding is the open service itself:
+Telnet carries passwords unencrypted. It answers no option, so a server that waits for the
+client's reply before printing its banner is still identified by its negotiation, without a
+banner; no version is captured. A server that says nothing on connect times out and is not
+identified. Not port-scoped. Checked against hand-built greetings (SSH, FTP, SMTP, POP3, HTTP
+and an RDP confirm are not taken for it); **not run against a live Telnet server**.
+
+**The bundled `ldaps` probe (same day;** "add the ldaps probe to the bundled probes"**).**
+LDAP over TLS on 636 and 3269 (the Global Catalog), priority 72, **port-scoped**, watchdog 90 s.
+It is `https-scan`'s shape with LDAP in the place of the HTTP header: `tls-handshake` (pqc),
+`pqc-check`, `cert-chain-validate`, `revocation-check`, the three enumerations, then a second
+connection (`tls-connect`) that sends **one anonymous RootDSE search** (base object empty,
+scope base, filter `objectClass` present, no attribute named; the 39 bytes are decoded as
+ASN.1 by `LdapsProbeTest`) and expects an LDAP message with the same id carrying a
+searchResEntry or a searchResDone — a refusal of anonymous reads is a searchResDone too, so it
+still confirms the service. Notes: `ldaps`, or `ldaps; no-ldap-reply` when the port speaks TLS
+but answered no LDAP (the TLS facts and the grade are kept either way). It sends no bind, so
+no credential of any kind, and captures nothing from the reply. So the certificate warnings
+and the obsolete-version findings of the grade apply to a directory server. On 636 it outranks
+`tls-scan` (71) under match-first. **Not run against a live directory server.**
+
 **Enumeration budget.** A deep probe opens at most 5 (versions) + 44 (ciphers) + 2 (preference)
 + 10 (groups) (+ up to 10 ranking steps) child connections, bounded by
 `ProbeContext.MAX_ENUMERATION_CHILDREN` (64) and the probe's `overallTimeoutSec`; at most
@@ -338,7 +381,7 @@ io.xlogistx.scan
 └── service/                Checker — REST /check-qdz/{domain}/{detailed}
                             (tools/ — DMTool, NoSneakUtil — moved to no-sneak-app on 2026-11-03)
 
-src/main/resources/probes/   18 bundled probe definitions (the 2 unbundled ones were deleted 2026-10-26); the CLI's catalog, and
+src/main/resources/probes/   21 bundled probe definitions (18 until `rdp`, `telnet` and `ldaps` were added on 2026-12-07, below; the 2 unbundled ones were deleted 2026-10-26); the CLI's catalog, and
                             what the desktop app copies into each subject's own probes at their first login (2026-11-02)
 src/test/java/io/xlogistx/scan/     403 tests in 36 classes, all green (2026-09-22); + nmap/ProbePortsTest and two end-to-end cases (2026-10-31) + ScanNIOHTTPServer harness. Pure and socket-free except
                                     nmap/NMapScannerEndToEndTest (a loopback listener) and nmap/ScanGateThroughputTest

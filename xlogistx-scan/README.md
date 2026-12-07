@@ -27,8 +27,8 @@ desktop app consumes it as a jar. Details: `CLAUDE.md` → *Status (2026-11-03)*
   classification, PKIX chain-to-root validation, certificate validity and hostname checks,
   stapled-OCSP revocation, protocol-version and cipher-suite enumeration, and an SSL-Labs-style
   letter grade with a post-quantum readiness rating.
-- **Service identification** — JSON-declared protocol probes (18 bundled: ssh, ftp, http,
-  https, imap/imaps, smtp, pop3, redis, mysql, mongodb, postgres, dns/udp, …) that capture the
+- **Service identification** — JSON-declared protocol probes (21 bundled: ssh, ftp, http,
+  https, imap/imaps, smtp, pop3, redis, mysql, mongodb, postgres, rdp, telnet, ldaps, dns/udp, …) that capture the
   running service version. JSON selects and configures behaviour; it never executes code.
 - **Network scanning** — staged host discovery → port scan → probe scan, rate-limited and fully
   event-driven, rendered in five nmap-compatible output formats.

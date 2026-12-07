@@ -191,8 +191,94 @@ public class MDViewerPanel extends JPanel {
         String html = (markdown == null || markdown.isEmpty())
                 ? ""
                 : renderer.render(parser.parse(markdown));
-        viewer.setText("<html><body>" + html + "</body></html>");
+        viewer.setText("<html><body>" + cutLargeCodeBlocks(html) + "</body></html>");
         viewer.setCaretPosition(0);
+    }
+
+    /** A code block of more lines than this is drawn as several consecutive blocks of at most this many. */
+    static final int CODE_BLOCK_MAX_LINES = 100;
+
+    /**
+     * Cuts every large code block of {@code html} into consecutive smaller ones (2026-12-07).
+     * Swing's HTML reader allocates memory with the square of the number of lines in one
+     * {@code <pre>} element: a 300 KB JSON report in one block cost about 4 GB to show, 1 MB
+     * about 33 GB, and a chat that carried one ran the application out of memory. Cut at line
+     * breaks into blocks of {@link #CODE_BLOCK_MAX_LINES} lines the cost follows the size
+     * (about 250 MB and 800 MB for the same two).
+     * <p>
+     * Nothing else changes: the pieces keep the block's own {@code <code>} tag, they are
+     * styled with no gap between them ({@code pre.cut-first}, {@code cut-mid},
+     * {@code cut-last}), and the text a selection copies is the same, character for
+     * character. {@link #getMarkdown()} still returns what was set. A block that holds markup
+     * of its own (raw HTML in the markdown) is left alone, since a cut could fall inside a tag
+     * pair; commonmark escapes everything inside a fenced or indented block, so those are
+     * always cut.
+     */
+    static String cutLargeCodeBlocks(String html) {
+        if (html == null || html.indexOf("<pre>") < 0) return html;
+        StringBuilder out = null;
+        int from = 0;
+        while (true) {
+            int open = html.indexOf("<pre>", from);
+            int close = open < 0 ? -1 : html.indexOf("</pre>", open);
+            if (close < 0) break;
+            int bodyStart = open + 5;
+            int bodyEnd = close;
+            // the block's own <code ...> wrapper, repeated on every piece
+            String codeOpen = "";
+            String codeClose = "";
+            if (html.startsWith("<code", bodyStart)) {
+                int tagEnd = html.indexOf('>', bodyStart);
+                if (tagEnd > 0 && tagEnd < bodyEnd && html.startsWith("</code>", bodyEnd - 7)) {
+                    codeOpen = html.substring(bodyStart, tagEnd + 1);
+                    codeClose = "</code>";
+                    bodyStart = tagEnd + 1;
+                    bodyEnd -= 7;
+                }
+            }
+            String cut = bodyStart <= bodyEnd ? cutBlock(html, bodyStart, bodyEnd, codeOpen, codeClose) : null;
+            if (cut != null) {
+                if (out == null) out = new StringBuilder(html.length() + 1024);
+                out.append(html, from, open).append(cut);
+                from = close + 6;
+            } else {
+                if (out != null) out.append(html, from, close + 6);
+                from = close + 6;
+            }
+        }
+        if (out == null) return html;
+        return out.append(html, from, html.length()).toString();
+    }
+
+    /** The pieces of one block's text, or null when the block is small enough or holds markup. */
+    private static String cutBlock(String html, int start, int end, String codeOpen, String codeClose) {
+        int lines = 0;
+        for (int i = start; i < end; i++) {
+            char c = html.charAt(i);
+            if (c == '<') return null;
+            if (c == '\n') lines++;
+        }
+        if (lines <= CODE_BLOCK_MAX_LINES) return null;
+        StringBuilder sb = new StringBuilder(end - start + 64 * (lines / CODE_BLOCK_MAX_LINES + 1));
+        int pieceStart = start;
+        int count = 0;
+        boolean first = true;
+        for (int i = start; i < end; i++) {
+            if (html.charAt(i) != '\n' || ++count < CODE_BLOCK_MAX_LINES) continue;
+            // a piece ends after its line break, as a whole block does
+            boolean last = i + 1 >= end;
+            piece(sb, html, pieceStart, i + 1, first ? (last ? null : "cut-first") : (last ? "cut-last" : "cut-mid"), codeOpen, codeClose);
+            first = false;
+            pieceStart = i + 1;
+            count = 0;
+        }
+        if (pieceStart < end) piece(sb, html, pieceStart, end, first ? null : "cut-last", codeOpen, codeClose);
+        return sb.toString();
+    }
+
+    private static void piece(StringBuilder sb, String html, int start, int end, String css, String codeOpen, String codeClose) {
+        sb.append(css == null ? "<pre>" : "<pre class=\"" + css + "\">").append(codeOpen)
+                .append(html, start, end).append(codeClose).append("</pre>");
     }
 
     /**
@@ -311,6 +397,10 @@ public class MDViewerPanel extends JPanel {
         styles.addRule("body { margin: 8px; }");
         styles.addRule("code, tt, pre { font-family: monospace; background-color: " + codeBg + "; }");
         styles.addRule("pre { margin-left: 8px; }");
+        // the pieces of one large code block (cutLargeCodeBlocks): no gap between them
+        styles.addRule("pre.cut-first { margin-bottom: 0px; }");
+        styles.addRule("pre.cut-mid { margin-top: 0px; margin-bottom: 0px; }");
+        styles.addRule("pre.cut-last { margin-top: 0px; }");
         styles.addRule("blockquote { margin-left: 12px; font-style: italic; color: " + muted + "; }");
         styles.addRule("th, td { border-style: solid; border-width: 1px; border-color: " + border + "; padding: 3px; }");
         styles.addRule("hr { border-style: solid; border-width: 1px; border-color: " + border + "; }");

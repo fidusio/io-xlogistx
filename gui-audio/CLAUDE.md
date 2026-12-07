@@ -393,7 +393,23 @@ two-step unlock card beside a splash panel.
 ### Viewers and converters
 
 - `MDViewerPanel` — read-only GFM markdown viewer (commonmark → HTML → `JEditorPane`).
-  Extensions: tables, strikethrough, task list items.
+  Extensions: tables, strikethrough, task list items. **A large code block is drawn as
+  several consecutive ones (2026-12-07).** Swing's HTML reader allocates memory with the
+  square of the number of *lines* in one `<pre>` element (measured: a 100 KB JSON block about
+  0.4 GB, 500 KB about 8.4 GB, 1 MB about 33 GB, almost all of it garbage; the same text as
+  paragraphs, or as one long line, costs a few MB). no-sneak's chat shows an attached scan
+  report as one fenced block, and opening such a chat took its memory from 160 MB to 5 GB and
+  once ended the process (Windows had no memory left to grow the heap into).
+  `setMarkdown` now passes the HTML through `cutLargeCodeBlocks`: a `<pre>` of more than
+  `CODE_BLOCK_MAX_LINES` (100) lines is re-emitted as pieces of at most that many, cut after a
+  line break, each with the block's own `<code …>` tag and the classes `cut-first` /
+  `cut-mid` / `cut-last`, which `applyStyles` gives no margin between. The cost then follows
+  the size (about 140 MB per 100 KB, 1.4 GB per MB, including layout and paint). Nothing a
+  reader sees or copies changes: the pane is exactly as tall, a selection copies the same
+  characters, `getMarkdown()` returns what was set. A `<pre>` holding markup of its own (raw
+  HTML in the markdown) is left alone. `MDViewerPanelCodeBlockTest` (5; paints the lines
+  around a cut with `-Drender.dir`). Not covered: a report of several MB still costs
+  gigabytes to draw, only linearly; a size cap in the caller would be the next step.
 - `MDToPDF` — static markdown → PDF converter: commonmark (the **same three extensions**
   as `MDViewerPanel`) → HTML → Jsoup DOM → OpenHTMLtoPDF → PDFBox. Embeds the Roboto TTFs
   shipped by `flatlaf-fonts-roboto` (font family `Roboto`, silent fallback to the built-in

@@ -154,7 +154,11 @@ any other connection fires `error`. On success the session is in secure mode (`s
 ride the TLS session) and the result records `STARTTLS_UPGRADED` with the negotiated version and
 cipher. Use it for a protocol that negotiates TLS with its own request before the ClientHello and
 then expects application data: the bundled `postgres-tls` sends the SSLRequest, expects `S`,
-upgrades, then sends the StartupMessage and captures the server version over TLS (§11.7). For a
+upgrades, then sends the StartupMessage and captures the server version over TLS (§11.7). The
+bundled `rdp` is the binary-reply example: it reads which security the server selected from
+the bytes of the reply and upgrades only then; when matching a binary reply, write a byte the
+server is free to set (a flags byte, an identifier) as `[\x00-\xff]`, never as a fixed value
+and never as `.`, which does not match a line-feed byte. For a
 textual STARTTLS followed only by TLS *facts*, `starttls` + `tls-handshake` is the richer path
 (PQC classification, certificate facts, the deep actions).
 - **Config:** none.

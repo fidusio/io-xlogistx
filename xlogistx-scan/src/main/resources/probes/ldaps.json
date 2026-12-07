@@ -1,0 +1,34 @@
+{
+  "name": "ldaps",
+  "description": "LDAP over TLS on 636/3269: PQC, certificate chain, revocation, version, cipher and group enumeration, then one anonymous RootDSE search to confirm the service is LDAP. Does not bind with any credential and reads no directory entry.",
+  "service": "ldaps",
+  "transport": "tcp",
+  "ports": [636, 3269],
+  "priority": 72,
+  "portScoped": true,
+  "overallTimeoutSec": 90,
+  "start": "connect",
+  "states": {
+    "connect":    { "action": "connect", "on": { "connected": "tls", "error": "fail", "timeout": "fail" } },
+    "tls":        { "action": "tls-handshake", "mode": "pqc", "on": { "handshaked": "pqc", "error": "fail", "timeout": "fail" } },
+    "pqc":        { "action": "pqc-check", "on": { "done": "certchain" } },
+    "certchain":  { "action": "cert-chain-validate", "on": { "done": "revocation" } },
+    "revocation": { "action": "revocation-check", "on": { "done": "versions" } },
+    "versions":   { "action": "enumerate-versions", "includeSSLv3": true, "includeTLS10": true, "includeTLS11": true, "maxInFlight": 8, "on": { "done": "ciphers" } },
+    "ciphers":    { "action": "enumerate-ciphers", "includeWeak": true, "includeInsecure": true, "rankServerPreference": false, "maxInFlight": 8, "on": { "done": "groups" } },
+    "groups":     { "action": "enumerate-groups", "maxInFlight": 8, "on": { "done": "session" } },
+    "session":    { "action": "tls-connect", "on": { "connected": "rootDse", "error": "recordNoLdap", "timeout": "recordNoLdap" } },
+    "rootDse":    { "action": "send",
+                    "data": "hex:3025020101632004000a01000a0100020100020100010100870b6f626a656374436c6173733000",
+                    "on": { "sent": "reply", "error": "recordNoLdap" } },
+    "reply":      { "action": "expect",
+                    "patterns": [
+                      { "regex": "^\\x30(?:[\\x00-\\x7f]|[\\x81-\\x84][\\x00-\\xff]{1,4})\\x02\\x01\\x01[\\x64\\x65]", "outcome": "ldap" }
+                    ],
+                    "on": { "ldap": "record", "nomatch": "recordNoLdap", "timeout": "recordNoLdap", "error": "recordNoLdap" } },
+    "record":     { "action": "record", "note": "ldaps", "on": { "done": "done" } },
+    "recordNoLdap": { "action": "record", "note": "ldaps; no-ldap-reply", "on": { "done": "done" } },
+    "done":       { "action": "done" },
+    "fail":       { "action": "fail" }
+  }
+}

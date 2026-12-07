@@ -65,6 +65,9 @@ public final class ProbeDefinitionLoader {
             "/probes/postgres-db.json",
             "/probes/postgres-version.json",
             "/probes/postgres-tls.json",
+            "/probes/rdp.json",
+            "/probes/telnet.json",
+            "/probes/ldaps.json",
             "/probes/dns.json"
     };
 

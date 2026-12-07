@@ -1,0 +1,59 @@
+{
+  "name": "telnet",
+  "description": "Identifies Telnet by the option negotiation or the login prompt the server sends on connect. Sends nothing and does not log in. An open Telnet service is a finding by itself: it carries passwords unencrypted.",
+  "service": "telnet",
+  "transport": "tcp",
+  "ports": [23, 2323],
+  "priority": 60,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "on": {
+        "connected": "greeting",
+        "error": "fail",
+        "timeout": "fail"
+      }
+    },
+    "greeting": {
+      "action": "expect",
+      "patterns": [
+        {
+          "regex": "^\\xff[\\xfb-\\xfe][\\x00-\\xff]",
+          "outcome": "negotiation"
+        },
+        {
+          "regex": "(?i)(?:login|username|user name|password)\\s*:\\s*$",
+          "outcome": "prompt"
+        }
+      ],
+      "on": {
+        "negotiation": "record",
+        "prompt": "recordPrompt",
+        "nomatch": "fail",
+        "timeout": "fail",
+        "error": "fail"
+      }
+    },
+    "record": {
+      "action": "record",
+      "note": "telnet-cleartext",
+      "on": {
+        "done": "done"
+      }
+    },
+    "recordPrompt": {
+      "action": "record",
+      "note": "telnet-cleartext; login-prompt",
+      "on": {
+        "done": "done"
+      }
+    },
+    "done": {
+      "action": "done"
+    },
+    "fail": {
+      "action": "fail"
+    }
+  }
+}

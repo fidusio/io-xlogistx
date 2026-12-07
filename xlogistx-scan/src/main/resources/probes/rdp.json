@@ -1,0 +1,116 @@
+{
+  "name": "rdp",
+  "description": "Identifies Remote Desktop (RDP) by its X.224 negotiation. Sends a connection request offering TLS and CredSSP, reads the server's selected security protocol, and upgrades to TLS when one is selected. Records the negotiated TLS version and cipher. Does not log in or send any RDP/MCS traffic beyond the negotiation.",
+  "service": "rdp",
+  "transport": "tcp",
+  "ports": [3389],
+  "priority": 65,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "upgradable": true,
+      "on": {
+        "connected": "sendRequest",
+        "error": "fail",
+        "timeout": "fail"
+      }
+    },
+    "sendRequest": {
+      "action": "send",
+      "data": "hex:030000130ee000000000000100080003000000",
+      "on": {
+        "sent": "negotiate",
+        "error": "fail"
+      }
+    },
+    "negotiate": {
+      "action": "expect",
+      "patterns": [
+        {
+          "regex": "^\\x03\\x00\\x00[\\x00-\\xff][\\x06-\\x20]\\xd0[\\x00-\\xff]{5}\\x02[\\x00-\\xff]\\x08\\x00\\x01\\x00\\x00\\x00",
+          "outcome": "tls"
+        },
+        {
+          "regex": "^\\x03\\x00\\x00[\\x00-\\xff][\\x06-\\x20]\\xd0[\\x00-\\xff]{5}\\x02[\\x00-\\xff]\\x08\\x00\\x02\\x00\\x00\\x00",
+          "outcome": "credssp"
+        },
+        {
+          "regex": "^\\x03\\x00\\x00[\\x00-\\xff][\\x06-\\x20]\\xd0[\\x00-\\xff]{5}\\x02[\\x00-\\xff]\\x08\\x00\\x00\\x00\\x00\\x00",
+          "outcome": "standard"
+        },
+        {
+          "regex": "^\\x03\\x00\\x00[\\x00-\\xff][\\x06-\\x20]\\xd0[\\x00-\\xff]{5}\\x03[\\x00-\\xff]\\x08\\x00",
+          "outcome": "failure"
+        },
+        {
+          "regex": "^\\x03\\x00\\x00[\\x00-\\xff][\\x06-\\x20]\\xd0[\\x00-\\xff]{5}\\x02[\\x00-\\xff]\\x08\\x00",
+          "outcome": "other"
+        },
+        {
+          "regex": "^\\x03\\x00\\x00\\x0b\\x06\\xd0[\\x00-\\xff]{5}$",
+          "outcome": "standard"
+        }
+      ],
+      "on": {
+        "tls": "upgrade",
+        "credssp": "upgrade",
+        "standard": "recordStandard",
+        "failure": "recordFailure",
+        "other": "recordOther",
+        "nomatch": "fail",
+        "timeout": "fail",
+        "error": "fail"
+      }
+    },
+    "upgrade": {
+      "action": "tls-upgrade",
+      "on": {
+        "connected": "record",
+        "error": "recordNoTls",
+        "timeout": "recordNoTls"
+      }
+    },
+    "record": {
+      "action": "record",
+      "note": "rdp-tls",
+      "on": {
+        "done": "done"
+      }
+    },
+    "recordNoTls": {
+      "action": "record",
+      "note": "rdp-tls-handshake-failed",
+      "on": {
+        "done": "done"
+      }
+    },
+    "recordStandard": {
+      "action": "record",
+      "note": "rdp-standard-security",
+      "on": {
+        "done": "done"
+      }
+    },
+    "recordFailure": {
+      "action": "record",
+      "note": "rdp-negotiation-failed",
+      "on": {
+        "done": "done"
+      }
+    },
+    "recordOther": {
+      "action": "record",
+      "note": "rdp-other-security",
+      "on": {
+        "done": "done"
+      }
+    },
+    "done": {
+      "action": "done"
+    },
+    "fail": {
+      "action": "fail"
+    }
+  }
+}
