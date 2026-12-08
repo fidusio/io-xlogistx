@@ -3,7 +3,6 @@ package io.xlogistx.opsec;
 
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter;
 import org.bouncycastle.pkcs.PKCS10CertificationRequest;
-import org.zoxweb.shared.io.SharedIOUtil;
 import org.zoxweb.server.io.UByteArrayOutputStream;
 import org.zoxweb.shared.util.ParamUtil;
 
@@ -18,8 +17,6 @@ public class GeneratePEMAndCSR {
     public static void main(String[] args) {
 
         try {
-            OutputStream os;
-
             ParamUtil.ParamMap params = ParamUtil.parse("=", args);
             String keyType = params.stringValue("keytype");
 
@@ -39,15 +36,15 @@ public class GeneratePEMAndCSR {
 
                 pemWriter.writeObject(keyPair.getPrivate());
                 pemWriter.close();
-                os = Files.newOutputStream(Paths.get(OPSecUtil.SINGLETON.outputFilename(outDir, filename + ".key")));
-                //os = new FileOutputStream(OPSecUtil.SINGLETON.outputFilename(outDir, filename + ".key"));
-                keyBAOS.writeTo(os);
+                try (OutputStream keyOS = Files.newOutputStream(Paths.get(OPSecUtil.SINGLETON.outputFilename(outDir, filename + ".key")))) {
+                    keyBAOS.writeTo(keyOS);
+                }
             }
 
             PKCS10CertificationRequest csr;
-            if ("EC".equalsIgnoreCase(keyPair.getPublic().getAlgorithm())) {
+            if (keyPair.getPublic() instanceof java.security.interfaces.ECPublicKey) {
                 // Generate CSR
-                csr = OPSecUtil.SINGLETON.createCSR(keyPair, attrs, altNames, "DigitalSignature", "KeyAgreement"/*, "DataEncipherment"*/);
+                csr = OPSecUtil.SINGLETON.createCSR(keyPair, attrs, altNames, "DigitalSignature");
                 System.out.println(keyPair.getPublic().getAlgorithm());
             } else
                 csr = OPSecUtil.SINGLETON.createCSR(keyPair, attrs, altNames, "DigitalSignature", "KeyEncipherment");
@@ -59,10 +56,9 @@ public class GeneratePEMAndCSR {
                 JcaPEMWriter pemWriter = new JcaPEMWriter(writer);
                 pemWriter.writeObject(csr);
                 pemWriter.close();
-                os = Files.newOutputStream(Paths.get((OPSecUtil.SINGLETON.outputFilename(outDir, filename + ".csr"))));
-                csrBAOS.writeTo(os);
-            } finally {
-                SharedIOUtil.close(os);
+                try (OutputStream csrOS = Files.newOutputStream(Paths.get((OPSecUtil.SINGLETON.outputFilename(outDir, filename + ".csr"))))) {
+                    csrBAOS.writeTo(csrOS);
+                }
             }
 
             System.out.println("PEM and CSR files have been generated.\n");

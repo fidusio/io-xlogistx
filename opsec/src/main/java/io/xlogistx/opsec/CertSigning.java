@@ -79,7 +79,7 @@ public class CertSigning
         // Set BasicConstraints to indicate it's an intermediate certificate
         certBuilder.addExtension(org.bouncycastle.asn1.x509.Extension.basicConstraints, true, new BasicConstraints(true));
 
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(rootPrivateKey);
+        ContentSigner signer = new JcaContentSignerBuilder(OPSecUtil.SINGLETON.signatureAlgorithmFor(rootPrivateKey)).build(rootPrivateKey);
         X509CertificateHolder certHolder = certBuilder.build(signer);
         return new JcaX509CertificateConverter().getCertificate(certHolder);
     }
@@ -92,7 +92,7 @@ public class CertSigning
         Date notBefore = new Date();
         Date notAfter = new Date(System.currentTimeMillis() + Const.TimeInMillis.YEAR.MILLIS*10); // 10 years validity
         JcaX509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(issuer, serial, notBefore, notAfter, subject, keyPair.getPublic());
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate());
+        ContentSigner signer = new JcaContentSignerBuilder(OPSecUtil.SINGLETON.signatureAlgorithmFor(keyPair.getPrivate())).build(keyPair.getPrivate());
         X509CertificateHolder certHolder = certBuilder.build(signer);
         return new JcaX509CertificateConverter().getCertificate(certHolder);
     }
@@ -105,7 +105,7 @@ public class CertSigning
         Date notBefore = new Date();
         Date notAfter = new Date(System.currentTimeMillis() + (365 * 24 * 60 * 60 * 1000L)); // 1 year validity
         JcaX509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(issuerCert, serial, notBefore, notAfter, subject, thirdPartyKey);
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA").build(issuerPrivateKey);
+        ContentSigner signer = new JcaContentSignerBuilder(OPSecUtil.SINGLETON.signatureAlgorithmFor(issuerPrivateKey)).build(issuerPrivateKey);
         X509CertificateHolder certHolder = certBuilder.build(signer);
         return new JcaX509CertificateConverter().getCertificate(certHolder);
     }

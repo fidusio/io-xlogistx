@@ -543,23 +543,32 @@ public class OPSecUtil {
 
     public enum KeyUsageType
             implements GetNameValue<KeyUsage> {
-        DIGITAL_SIGNATURE("digitalSignature", new KeyUsage(KeyUsage.digitalSignature)),
-        NON_REPUDIATION("nonRepudiation", new KeyUsage(KeyUsage.nonRepudiation)),
-        KEY_ENCIPHERMENT("keyEncipherment", new KeyUsage(KeyUsage.keyEncipherment)),
-        DATA_ENCIPHERMENT("dataEncipherment", new KeyUsage(KeyUsage.dataEncipherment)),
-        KEY_AGREEMENT("keyAgreement", new KeyUsage(KeyUsage.keyAgreement)),
-        KEY_CERT_SIGN("keyCertSign", new KeyUsage(KeyUsage.keyCertSign)),
-        CRL_SIGN("cRLSign", new KeyUsage(KeyUsage.cRLSign)),
-        ENCIPHER_ONLY("encipherOnly", new KeyUsage(KeyUsage.encipherOnly)),
-        DECIPHER_ONLY("decipherOnly", new KeyUsage(KeyUsage.decipherOnly)),
+        DIGITAL_SIGNATURE("digitalSignature", KeyUsage.digitalSignature),
+        NON_REPUDIATION("nonRepudiation", KeyUsage.nonRepudiation),
+        KEY_ENCIPHERMENT("keyEncipherment", KeyUsage.keyEncipherment),
+        DATA_ENCIPHERMENT("dataEncipherment", KeyUsage.dataEncipherment),
+        KEY_AGREEMENT("keyAgreement", KeyUsage.keyAgreement),
+        KEY_CERT_SIGN("keyCertSign", KeyUsage.keyCertSign),
+        CRL_SIGN("cRLSign", KeyUsage.cRLSign),
+        ENCIPHER_ONLY("encipherOnly", KeyUsage.encipherOnly),
+        DECIPHER_ONLY("decipherOnly", KeyUsage.decipherOnly),
         ;
 
         private final String name;
+        private final int bits;
         private final KeyUsage keyUsage;
 
-        KeyUsageType(String name, KeyUsage keyUsage) {
+        KeyUsageType(String name, int bits) {
             this.name = name;
-            this.keyUsage = keyUsage;
+            this.bits = bits;
+            this.keyUsage = new KeyUsage(bits);
+        }
+
+        /**
+         * @return the Bouncy Castle KeyUsage flag (e.g. KeyUsage.digitalSignature), safe to OR together
+         */
+        public int getBits() {
+            return bits;
         }
 
         /**
@@ -730,7 +739,7 @@ public class OPSecUtil {
         // Add CA:TRUE extension
         builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
 
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA")
+        ContentSigner signer = new JcaContentSignerBuilder(signatureAlgorithmFor(caPrivateKey))
                 .setProvider("BC").build(caPrivateKey);
 
         return builder.build(signer);
@@ -755,7 +764,7 @@ public class OPSecUtil {
 
         builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(isCA));
 
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA")
+        ContentSigner signer = new JcaContentSignerBuilder(signatureAlgorithmFor(issuerKey))
                 .setProvider("BC").build(issuerKey);
 
         return builder.build(signer);
@@ -943,12 +952,35 @@ public class OPSecUtil {
                 .getCertificate(certBuilder.build(signer));
     }
 
+    /**
+     * The signature algorithm for an EC or RSA key, public or private, with the hash strength
+     * following the key strength: P-256 -> SHA-256, P-384 -> SHA-384, P-521 -> SHA-512;
+     * RSA below 3072 bits -> SHA-256, RSA 3072 bits and larger -> SHA-384.
+     * A key that does not expose its parameters (for example one held in a hardware token)
+     * gets the SHA-256 form for its algorithm name.
+     *
+     * @throws IllegalArgumentException for a key that is neither EC nor RSA
+     */
+    public String signatureAlgorithmFor(java.security.Key key) {
+        if (key == null) throw new IllegalArgumentException("Key must not be null");
+        if (key instanceof java.security.interfaces.ECKey) {
+            int fieldSize = ((java.security.interfaces.ECKey) key).getParams().getCurve().getField().getFieldSize();
+            return fieldSize > 384 ? "SHA512withECDSA" : fieldSize > 256 ? "SHA384withECDSA" : "SHA256withECDSA";
+        }
+        if (key instanceof java.security.interfaces.RSAKey) {
+            return ((java.security.interfaces.RSAKey) key).getModulus().bitLength() >= 3072 ?
+                    "SHA384withRSA" : "SHA256withRSA";
+        }
+        String algorithm = key.getAlgorithm();
+        if ("EC".equalsIgnoreCase(algorithm) || "ECDSA".equalsIgnoreCase(algorithm)) return "SHA256withECDSA";
+        if ("RSA".equalsIgnoreCase(algorithm)) return "SHA256withRSA";
+        throw new IllegalArgumentException("Unsupported key type: " + algorithm);
+    }
+
     private String getSignatureAlgorithm(PrivateKey privateKey) {
         String algorithm = privateKey.getAlgorithm();
-        if ("EC".equalsIgnoreCase(algorithm) || "ECDSA".equalsIgnoreCase(algorithm)) {
-            return CryptoConst.SignatureAlgo.SHA256_EC.getName();
-        } else if ("RSA".equalsIgnoreCase(algorithm)) {
-            return CryptoConst.SignatureAlgo.SHA256_RSA.getName();
+        if ("EC".equalsIgnoreCase(algorithm) || "ECDSA".equalsIgnoreCase(algorithm) || "RSA".equalsIgnoreCase(algorithm)) {
+            return signatureAlgorithmFor(privateKey);
         } else if ("Ed25519".equalsIgnoreCase(algorithm)) {
             return "Ed25519";
         } else if ("Ed448".equalsIgnoreCase(algorithm)) {
@@ -984,7 +1016,7 @@ public class OPSecUtil {
         );
 
         // ContentSigner for signing the certificate
-        ContentSigner signer = new JcaContentSignerBuilder("SHA256withECDSA")
+        ContentSigner signer = new JcaContentSignerBuilder(signatureAlgorithmFor(keyPair.getPrivate()))
                 .setProvider("BC").build(keyPair.getPrivate());
 
         // Build the certificate and convert to X509Certificate
@@ -1043,7 +1075,7 @@ public class OPSecUtil {
         for (String prop : props) {
             KeyUsageType keyUsage = KeyUsageType.lookup(prop);
             if (keyUsage != null)
-                keyUsageBits |= keyUsage.getValue().getPadBits();
+                keyUsageBits |= keyUsage.getBits();
 
 //            switch (prop.toLowerCase()) {
 //                case "digitalsignature":
@@ -1128,9 +1160,7 @@ public class OPSecUtil {
         }
 
         // Step 4: Sign the CSR
-        String signatureAlgorithm = keyPair.getPublic().getAlgorithm().equals("EC") ?
-                "SHA256withECDSA" : "SHA256withRSA";
-        JcaContentSignerBuilder signerBuilder = new JcaContentSignerBuilder(signatureAlgorithm);
+        JcaContentSignerBuilder signerBuilder = new JcaContentSignerBuilder(signatureAlgorithmFor(keyPair.getPublic()));
         return csrBuilder.build(signerBuilder.build(keyPair.getPrivate()));
     }
 
@@ -1186,9 +1216,7 @@ public class OPSecUtil {
 //        }
 
 
-        JcaContentSignerBuilder csBuilder = "EC".equalsIgnoreCase(keyPair.getPublic().getAlgorithm()) ?
-                new JcaContentSignerBuilder(CryptoConst.SignatureAlgo.SHA256_EC.getName()) :
-                new JcaContentSignerBuilder(CryptoConst.SignatureAlgo.SHA256_RSA.getName());
+        JcaContentSignerBuilder csBuilder = new JcaContentSignerBuilder(signatureAlgorithmFor(keyPair.getPublic()));
 
 
         ContentSigner signer = csBuilder.build(keyPair.getPrivate());
@@ -1283,16 +1311,15 @@ public class OPSecUtil {
 
     private String keyUsageToString(KeyUsage ku) {
         StringBuilder sb = new StringBuilder();
-        int bits = ku.getPadBits();
-        if ((bits & KeyUsage.digitalSignature) != 0) sb.append("digitalSignature ");
-        if ((bits & KeyUsage.nonRepudiation) != 0) sb.append("nonRepudiation ");
-        if ((bits & KeyUsage.keyEncipherment) != 0) sb.append("keyEncipherment ");
-        if ((bits & KeyUsage.dataEncipherment) != 0) sb.append("dataEncipherment ");
-        if ((bits & KeyUsage.keyAgreement) != 0) sb.append("keyAgreement ");
-        if ((bits & KeyUsage.keyCertSign) != 0) sb.append("keyCertSign ");
-        if ((bits & KeyUsage.cRLSign) != 0) sb.append("cRLSign ");
-        if ((bits & KeyUsage.encipherOnly) != 0) sb.append("encipherOnly ");
-        if ((bits & KeyUsage.decipherOnly) != 0) sb.append("decipherOnly ");
+        if (ku.hasUsages(KeyUsage.digitalSignature)) sb.append("digitalSignature ");
+        if (ku.hasUsages(KeyUsage.nonRepudiation)) sb.append("nonRepudiation ");
+        if (ku.hasUsages(KeyUsage.keyEncipherment)) sb.append("keyEncipherment ");
+        if (ku.hasUsages(KeyUsage.dataEncipherment)) sb.append("dataEncipherment ");
+        if (ku.hasUsages(KeyUsage.keyAgreement)) sb.append("keyAgreement ");
+        if (ku.hasUsages(KeyUsage.keyCertSign)) sb.append("keyCertSign ");
+        if (ku.hasUsages(KeyUsage.cRLSign)) sb.append("cRLSign ");
+        if (ku.hasUsages(KeyUsage.encipherOnly)) sb.append("encipherOnly ");
+        if (ku.hasUsages(KeyUsage.decipherOnly)) sb.append("decipherOnly ");
         return sb.toString().trim();
     }
 
