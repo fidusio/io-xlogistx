@@ -1,6 +1,7 @@
 package io.xlogistx.common.smtp;
 
 import org.zoxweb.shared.data.CanonicalIDImpl;
+import org.zoxweb.shared.data.DataContent;
 
 import org.zoxweb.shared.filters.FilterType;
 import org.zoxweb.shared.util.*;
@@ -19,6 +20,8 @@ public class SMTPMessage
         REPLY_TO(NVConfigManager.createNVConfig("reply_to", "Reply To", "Reply-To", true, true, NVStringList.class)),
         SUBJECT(NVConfigManager.createNVConfig("subject", "Subject", "Subject", true, true, String.class)),
         CONTENT(NVConfigManager.createNVConfig("content", "Message content", "Content", true, true, String.class)),
+        // the files sent with the message: name = the file name the recipient sees, data = its bytes
+        ATTACHMENTS(NVConfigManager.createNVConfigEntity("attachments", "Files sent with the message", "Attachments", false, true, DataContent[].class, NVConfigEntity.ArrayType.LIST)),
         ;
         private final NVConfig nvc;
 
@@ -131,6 +134,47 @@ public class SMTPMessage
                 break;
         }
         toAdd.getValue().add(email);
+    }
+
+
+    /**
+     * The files sent with the message, in the order they were added.
+     * @return the attachments, an empty array when there are none
+     */
+    public DataContent[] getAttachments() {
+        ArrayValues<NVEntity> attachments = lookup(Param.ATTACHMENTS);
+        NVEntity[] values = attachments.values();
+        DataContent[] ret = new DataContent[values.length];
+        for (int i = 0; i < values.length; i++)
+            ret[i] = (DataContent) values[i];
+        return ret;
+    }
+
+    /**
+     * Attach a file to the message.
+     * @param fileName the name the recipient sees, its extension tells the file's type
+     * @param data the file's bytes
+     * @return the attachment as added
+     */
+    public DataContent addAttachment(String fileName, byte[] data) {
+        DataContent attachment = new DataContent();
+        attachment.setName(fileName);
+        attachment.setData(data);
+        return addAttachment(attachment);
+    }
+
+    /**
+     * Attach a file to the message.
+     * @param attachment its name is the file name the recipient sees, its data the file's bytes
+     * @return the attachment
+     */
+    public DataContent addAttachment(DataContent attachment) {
+        SUS.checkIfNulls("Null attachment", attachment);
+        if (SUS.isEmpty(attachment.getName()))
+            throw new IllegalArgumentException("An attachment needs a file name");
+        ArrayValues<NVEntity> attachments = lookup(Param.ATTACHMENTS);
+        attachments.add(attachment);
+        return attachment;
     }
 
 

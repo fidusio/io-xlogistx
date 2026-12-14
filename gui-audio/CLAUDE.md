@@ -209,6 +209,16 @@ don't*. All Java 8, all colours through `UITokens`, so a FlatLaf theme restyles 
   by the option. It selects, it does not navigate: `onSelect(Consumer<String>)` fires on
   clicks only, `select(key)` highlights without firing, so host navigation and sidebar never loop.
   `SideNavPanelTest` covers the ref items.
+  **The items scroll since 2026-12-14** (the maintainer: "make the left-hand side scrollable …
+  sometimes I'm running it on a laptop screen"): the sections and items are in a `JScrollPane`
+  (a vertical bar only when the column is too short for them; the list always as wide as the
+  column), the footer stays under it, and `select` brings the selected item into view.
+  **The column is resizable since the same day** ("make the sidebar resizable so I can drag it
+  wider"): a 5-pixel strip on its right edge (`getResizeHandle()`, a left-right arrow cursor) is
+  dragged to any width from `MIN_WIDTH` 160 to `MAX_WIDTH` 520; a double click on it puts
+  `WIDTH` 232 back. `setColumnWidth` / `getColumnWidth` are for a host that remembers the
+  width, `onWidthChange(IntConsumer)` hears the width once a drag ends or after the double
+  click, never a `setColumnWidth` call.
   `setSectionVisible` / `setItemVisible` hide an admin section for non-admins.
 - `HeaderBar` — brand, a mono status chip (`setStatus(icon, text)`), the subject
   (`setSubject(name, badge)`: initial avatar, name, optional role badge; `clearSubject()`), and
