@@ -57,9 +57,64 @@ The document is a JSON object with these keys:
 | `overallTimeoutSec` | int | no | Watchdog for one run of this probe, in seconds. Default `max(4 × per-step timeout, 30)`, which suits a banner grab. **Declare it on any probe that uses the enumeration actions** (§4.2) — the bundled deep scans use `90`. Must be `> 0`. |
 | `start` | string | yes | The state id where execution begins. |
 | `states` | object | yes | Map of **state id → state object** (see §3). Keys are arbitrary strings you choose. |
+| `policy` | object | no | What this definition says to **flag** in the facts its probe records (see §2.5). Optional (2026-12-14); a file without it is judged by nothing and behaves exactly as before. |
 
 Unknown top-level keys are ignored (forward-compatible), but do not rely on that — emit only the
 keys above.
+
+---
+
+## 2.5. Policy (`policy`, optional)
+
+A definition may carry its own flagging rules. The probe still only records facts; after the run
+the rules are judged against those facts and the outcome is reported in the grade's `policy`
+block. A policy never changes the letter grade, the PQC readiness or the trust verdict, and a
+definition without a policy is not affected in any way. This is how an advisory becomes a probe
+file instead of code: the worked example is the bundled `probes/nsa-advisory-scan.json`.
+
+| Key | Type | Required | Meaning |
+|-----|------|----------|---------|
+| `id` | string | yes | Identifier of the policy, e.g. `"NSA-PP-26-4956"`. |
+| `label` | string | no | The word the policy uses for what it flags, e.g. `"NSA-flagged"`. |
+| `rules` | array | yes | One or more rule objects (below). |
+
+Each rule:
+
+| Key | Type | Required | Meaning |
+|-----|------|----------|---------|
+| `id` | string | yes | Unique within the policy, e.g. `"KEX-CLASSICAL-FLAGGED"`. |
+| `severity` | string | yes | `"HIGH"`, `"MEDIUM"` or `"INFO"`. A `HIGH` finding makes the verdict `FAIL`. |
+| `fact` | string | yes | The recorded fact to judge, by the name it has in the result JSON (`supported-groups`, `supported-protocol-versions`, `cert-public-key-size`, …). A name starting with `cert-chain.` is read from **every certificate** of the recorded chain (`cert-chain.public-key-type`, `cert-chain.public-key-size`). |
+| `anyOf` | array | one of three | Flag each value of the fact that **is in** this list. |
+| `notIn` | array | one of three | Flag each value of the fact that **is not in** this list. |
+| `lessThan` | number | one of three | Flag each numeric value of the fact **under** this number. |
+| `when` | object | no | `{ "fact": "...", "is": "..." }` — the rule applies only where that fact has that value. On a `cert-chain.` rule a `cert-chain.` condition is checked on the same certificate. |
+| `title` | string | yes | One line saying what was found. |
+| `fix` | string | no | One line saying what to do. |
+
+Exactly one of `anyOf` / `notIn` / `lessThan` per rule. Text is compared without case. The
+verdict is `FAIL` with any `HIGH` finding, `PASS_WITH_NOTES` with only lower ones, else `PASS`.
+A rule whose fact was not recorded (the action that records it did not run) is listed under
+`not-evaluated`; it is never guessed. A fact is only there if a state recorded it: group rules
+need `enumerate-groups`, version rules `enumerate-versions`, chain rules `cert-chain-validate`.
+
+```json
+"policy": {
+  "id": "NSA-PP-26-4956",
+  "label": "NSA-flagged",
+  "rules": [
+    { "id": "KEX-CLASSICAL-FLAGGED", "severity": "HIGH",
+      "fact": "supported-groups", "anyOf": ["x25519", "x448", "secp256r1"],
+      "title": "Server accepts classical-only key exchange on NSA-flagged groups",
+      "fix": "Remove these groups; offer an ML-KEM hybrid group first and secp384r1 as the classical fallback" },
+    { "id": "CERT-EC-KEY-FLAGGED", "severity": "HIGH",
+      "when": { "fact": "cert-chain.public-key-type", "is": "ECDSA" },
+      "fact": "cert-chain.public-key-size", "notIn": [384, 521],
+      "title": "Certificate chain has an EC key on an NSA-flagged curve",
+      "fix": "Reissue on P-384 from a P-384 chain" }
+  ]
+}
+```
 
 ---
 
@@ -372,6 +427,9 @@ A probe is rejected at load time unless:
    `fail`.
 4. At least one terminal state (`done` or `fail`) is **reachable** from `start`.
 5. Every declared budget is positive: `overallTimeoutSec`, `maxInFlight`, `revocationTimeoutMs`.
+6. A declared `policy` has an `id` and at least one rule; every rule has a unique `id`, a
+   `severity` of `HIGH` / `MEDIUM` / `INFO`, a `fact`, a `title`, and exactly one of `anyOf`,
+   `notIn`, `lessThan`; a `when` has both `fact` and `is`.
 
 **JSON must be strict:** no comments, no trailing commas, all strings double-quoted. Do **not** add
 comment keys inside `states` (the map is typed — a stray key breaks parsing).

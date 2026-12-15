@@ -1,5 +1,6 @@
 package io.xlogistx.scan.grade;
 
+import io.xlogistx.scan.model.ProbePolicy;
 import io.xlogistx.scan.result.ProbeResult;
 import org.zoxweb.shared.util.NVGenericMap;
 import org.zoxweb.shared.util.NVStringList;
@@ -59,6 +60,9 @@ public final class Grade {
     private final TrustVerdict verdict;
     private final String reason;
     private final List<String> advisories;
+    // What the definition's own policy says about the result; null when it declares none.
+    // Set after the grade is computed and read by nothing that computes it.
+    private ProbePolicy.Outcome policy;
 
     private Grade(String letter, Pqc pqc, TrustVerdict verdict, String reason, List<String> advisories) {
         this.letter = letter;
@@ -92,12 +96,21 @@ public final class Grade {
         return advisories;
     }
 
+    /**
+     * The outcome of the probe definition's own policy (2026-12-14), or {@code null} when the
+     * definition declares none. It never changes the letter, the PQC readiness or the trust verdict.
+     */
+    public ProbePolicy.Outcome policy() {
+        return policy;
+    }
+
     @Override
     public String toString() {
         String base = "grade=" + (letter != null ? letter : "N/A") + " pqc=" + pqc + " trust=" + verdict;
         // Advisories are part of the verdict a reader sees on the console: a letter that stays A
         // because forward-secret CBC is only advisory must still say so (§P24).
-        return advisories.isEmpty() ? base : base + " advisories=" + advisories;
+        String text = advisories.isEmpty() ? base : base + " advisories=" + advisories;
+        return policy == null ? text : text + " " + policy;
     }
 
     /** Render the derived verdict for an API response, alongside the recorded facts. */
@@ -108,10 +121,25 @@ public final class Grade {
         nvgm.add("trust-verdict", verdict.name());
         if (reason != null) nvgm.add("trust-reason", reason);
         if (!advisories.isEmpty()) nvgm.add(new NVStringList("advisories", advisories));
+        if (policy != null) nvgm.add(policy.toNVGenericMap());
         return nvgm;
     }
 
     public static Grade of(ProbeResult r) {
+        Grade g = grade(r);
+        ProbePolicy declared = r.getPolicy();
+        if (declared != null) {
+            try {
+                g.policy = declared.evaluate(r.toNVGenericMap());
+            } catch (RuntimeException e) {
+                // a policy must never cost a scan its grade: the grade stands without it
+            }
+        }
+        return g;
+    }
+
+    /** The grade itself: letter, PQC readiness, trust verdict and advisories, from the recorded facts. */
+    private static Grade grade(ProbeResult r) {
         Pqc pqc = pqcReadiness(r);
         List<String> advisories = advisoriesOf(r);
         if (r.getTlsState() == ProbeResult.TlsState.NONE) {

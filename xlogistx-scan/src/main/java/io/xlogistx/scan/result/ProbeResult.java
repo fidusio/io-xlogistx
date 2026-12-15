@@ -1,5 +1,6 @@
 package io.xlogistx.scan.result;
 
+import io.xlogistx.scan.model.ProbePolicy;
 import org.zoxweb.shared.util.NVBoolean;
 import org.zoxweb.shared.util.NVGenericMap;
 import org.zoxweb.shared.util.NVGenericMapList;
@@ -58,9 +59,21 @@ public class ProbeResult {
         public final boolean selfSigned;
         public final boolean ca;
         public final String role;          // leaf / intermediate / root
+        /** RSA / ECDSA / EDDSA / PQC_SIGNATURE (opsec's classification); null when not recorded. */
+        public final String publicKeyType;
+        /** RSA modulus bits or EC curve order bits; 0 when not recorded. */
+        public final int publicKeySize;
 
         public CertInfo(int index, String subject, String issuer, String notBefore, String notAfter,
                         boolean timeValid, String validityState, boolean selfSigned, boolean ca, String role) {
+            this(index, subject, issuer, notBefore, notAfter, timeValid, validityState, selfSigned, ca, role,
+                    null, 0);
+        }
+
+        /** As above, with the certificate's own public key (2026-12-14), so a policy can judge every link. */
+        public CertInfo(int index, String subject, String issuer, String notBefore, String notAfter,
+                        boolean timeValid, String validityState, boolean selfSigned, boolean ca, String role,
+                        String publicKeyType, int publicKeySize) {
             this.index = index;
             this.subject = subject;
             this.issuer = issuer;
@@ -71,6 +84,8 @@ public class ProbeResult {
             this.selfSigned = selfSigned;
             this.ca = ca;
             this.role = role;
+            this.publicKeyType = publicKeyType;
+            this.publicKeySize = publicKeySize;
         }
     }
 
@@ -136,6 +151,9 @@ public class ProbeResult {
     private final String revocationMethod;
     private final String revocationDate;
     private final String revocationReason;
+    // The definition's own flagging rules, carried so the rules layer can judge this result.
+    // Data from the probe file, not a fact and not a verdict: it is never rendered here.
+    private final ProbePolicy policy;
 
     private ProbeResult(Builder b) {
         this.host = b.host;
@@ -185,6 +203,7 @@ public class ProbeResult {
         this.revocationMethod = b.revocationMethod;
         this.revocationDate = b.revocationDate;
         this.revocationReason = b.revocationReason;
+        this.policy = b.policy;
     }
 
     public String getHost() { return host; }
@@ -291,6 +310,9 @@ public class ProbeResult {
     /** The group the server chose when the main handshake offered them all, or {@code null}. */
     public String getServerGroupPreference() { return serverGroupPreference; }
 
+    /** The policy of the definition that produced this result; {@code null} when it declares none. */
+    public ProbePolicy getPolicy() { return policy; }
+
     /** Render as an {@link NVGenericMap} for the record layer / JSON. */
     public NVGenericMap toNVGenericMap() {
         NVGenericMap nvgm = new NVGenericMap("ProbeResult");
@@ -384,6 +406,8 @@ public class ProbeResult {
                 cm.add(new NVBoolean("self-signed", c.selfSigned));
                 cm.add(new NVBoolean("is-ca", c.ca));
                 if (c.role != null) cm.add("role", c.role);
+                if (c.publicKeyType != null) cm.add("public-key-type", c.publicKeyType);
+                if (c.publicKeySize > 0) cm.add(new NVInt("public-key-size", c.publicKeySize));
                 chainList.add(cm);
             }
             nvgm.add(chainList);
@@ -516,6 +540,7 @@ public class ProbeResult {
         private String revocationMethod;
         private String revocationDate;
         private String revocationReason;
+        private ProbePolicy policy;
 
         private Builder(String host, int port, String transport) {
             this.host = host;
@@ -524,6 +549,9 @@ public class ProbeResult {
         }
 
         public Builder probeName(String v) { this.probeName = v; return this; }
+
+        /** The definition's policy, set by the engine when the run starts; null for a definition without one. */
+        public Builder policy(ProbePolicy v) { this.policy = v; return this; }
         public Builder service(String v) { this.service = v; return this; }
         public Builder tlsState(TlsState v) { this.tlsState = v; return this; }
         public Builder pqcStatus(PqcStatus v) { this.pqcStatus = v; return this; }

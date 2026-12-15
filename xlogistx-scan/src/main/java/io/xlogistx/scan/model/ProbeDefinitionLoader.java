@@ -68,7 +68,8 @@ public final class ProbeDefinitionLoader {
             "/probes/rdp.json",
             "/probes/telnet.json",
             "/probes/ldaps.json",
-            "/probes/dns.json"
+            "/probes/dns.json",
+            "/probes/nsa-advisory-scan.json"
     };
 
     private ProbeDefinitionLoader() {
@@ -185,6 +186,9 @@ public final class ProbeDefinitionLoader {
         if (def.getOverallTimeoutSec() != null && def.getOverallTimeoutSec() <= 0) {
             throw new IllegalArgumentException("Probe " + def.getName()
                     + " overallTimeoutSec must be > 0, got " + def.getOverallTimeoutSec());
+        }
+        if (def.getPolicy() != null) {
+            def.getPolicy().validate(def.getName());
         }
 
         for (Map.Entry<String, ProbeState> e : states.entrySet()) {

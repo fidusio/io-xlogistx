@@ -35,6 +35,9 @@ public class ProbeDefinition {
     // revocation) declares its own budget rather than inheriting a ceiling meant for a banner grab.
     private Integer overallTimeoutSec;
     private Map<String, ProbeState> states;
+    // What this definition says to flag in the facts its probe records. Optional (2026-12-14):
+    // absent in the JSON means null, nothing is judged, and every older file loads unchanged.
+    private ProbePolicy policy;
 
     public String getName() {
         return name;
@@ -80,6 +83,11 @@ public class ProbeDefinition {
 
     public Map<String, ProbeState> getStates() {
         return states;
+    }
+
+    /** The definition's own flagging rules; null when the file declares none. */
+    public ProbePolicy getPolicy() {
+        return policy;
     }
 
     public ProbeState state(String id) {

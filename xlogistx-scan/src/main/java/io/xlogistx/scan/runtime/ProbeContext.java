@@ -203,6 +203,7 @@ public class ProbeContext {
         this.engine = new ProbeEngine(definition, this);
         this.result = ProbeResult.builder(target.getInetAddress(), target.getPort(), definition.getTransport())
                 .probeName(definition.getName())
+                .policy(definition.getPolicy())
                 .service(definition.getService())
                 .observedAtMs(startTime);
     }
@@ -834,6 +835,19 @@ public class ProbeContext {
                 chainTimeValid = false;
             }
             boolean selfSigned = c.getSubjectX500Principal().equals(c.getIssuerX500Principal());
+            // The certificate's own public key (2026-12-14), so a definition's policy can judge
+            // every link of the chain. Best-effort: the breakdown is recorded without it on failure.
+            String keyType = null;
+            int keyBits = 0;
+            try {
+                String[] a = OPSecUtil.singleton().analyzeCertificatePQC(c);
+                if (a != null && a.length >= 4) {
+                    keyType = a[2];
+                    keyBits = Integer.parseInt(a[3]);
+                }
+            } catch (Exception e) {
+                if (log.isEnabled()) log.getLogger().info("chain key facts skipped: " + e.getMessage());
+            }
             result.addCert(new ProbeResult.CertInfo(
                     i,
                     c.getSubjectX500Principal().getName(),
@@ -844,7 +858,8 @@ public class ProbeContext {
                     timeValid ? "VALID" : (now < nb ? "NOT_YET_VALID" : "EXPIRED"),
                     selfSigned,
                     c.getBasicConstraints() != -1,
-                    i == 0 ? "leaf" : (selfSigned ? "root" : "intermediate")));
+                    i == 0 ? "leaf" : (selfSigned ? "root" : "intermediate"),
+                    keyType, keyBits));
         }
         result.certChainTimeValid(chainTimeValid);
     }
