@@ -285,6 +285,39 @@ don't*. All Java 8, all colours through `UITokens`, so a FlatLaf theme restyles 
   (`FilterComboBox.hooked` client property); `setModel` copies a foreign model's items in and
   keeps the filtering model. `FilterComboBoxTest` (6, headless) pins all of it; the popup itself
   needs a display.
+- `RichTextEditor` (2026-12-20, for the message of no-sneak's Send by email form; the
+  maintainer: "something more rich I can write as an email, not just plain", then "Word like
+  editor, create the editor in gui-audio module") — a toolbar over a `JTextPane` where the text
+  looks as it will be read: bold, italic, underline, a text colour (a palette of seven), a
+  link, two heading sizes, a bullet list, a numbered list. **No table and no picture.** It is
+  a `StyledDocument`, not Swing's HTML editor: a paragraph carries a `Block` attribute
+  (`NORMAL`, `HEADING1`, `HEADING2`, `BULLET`, `NUMBER`), a link is a character attribute, and
+  the kit's own views draw a heading larger (`RunView.getFont`) and a list item's bullet or
+  number in its indent (`BlockView.paint`). **`getHTML()` is written out by the class
+  itself** (`toHTML`): a document that starts with `<html>`, inline styles only, nothing
+  referred to from outside, neighbour runs of one format joined, the empty paragraphs at the
+  end left out, `""` when nothing is written; `getPlainText()` is the same as lines (`- `,
+  `1. `, a link as `text (address)`); `setText(plain)` starts from plain lines;
+  `htmlOf(plain)` is plain text in the same document form. `viewer(content)` / `show(view,
+  content)` is a read-only `JEditorPane` on white that shows such a document (or plain text)
+  as its reader sees it. Keys: Ctrl+B / I / U, Ctrl+Z, Ctrl+Y; Enter in an empty list item
+  leaves the list, Enter at the end of a heading starts a normal paragraph. Texts: each
+  toolbar button has a default tooltip (`Tool.tip()`); an application applies its own through
+  `button(Tool)` and `setLinkPrompt(title, sentence)`. Two traps met while building it:
+  `setParagraphAttributes(…, replace = true)` cuts a paragraph off the document's default
+  style (the text turned fixed-width and black on the dark theme), and
+  `Toolkit.getMenuShortcutKeyMask()` throws when headless. `RichTextEditorTest` (4; with
+  `RENDER_DIR` it paints the editor and the viewer).
+- `TokenSuggest` (2026-12-18, for the To and Cc fields of no-sneak's Send by email form, so
+  addresses used before are picked, not typed again): `TokenSuggest.install(field, supplier)`
+  makes a `JTextField` that holds several values (separated by commas, semicolons or white
+  space) offer the known values that contain the piece at the caret, those that start with it
+  first, at most `MAX` (8), in a non-focusable popup under the field. A click, or Down / Up
+  then Enter, replaces the piece (`accept`; a comma and a space follow when it ends the
+  field); Escape or a lost focus closes the list. A value already in the field is not offered,
+  and nothing is offered for an empty piece. The supplier is asked at every keystroke. The
+  rules are static and pure (`pieceAt`, `pieces`, `matches`); `offered()` is what the field
+  would show. `TokenSuggestTest` (3, headless: the popup itself is not shown by a test).
 - `TextAreaWidget` (2026-11-10, for no-sneak's Scan form, whose one-line Targets field the
   maintainer found "ugly and confusing" with many addresses; he named it) — a text field that
   is several lines high, for a value that is one logical line but outgrows a `JTextField`. It

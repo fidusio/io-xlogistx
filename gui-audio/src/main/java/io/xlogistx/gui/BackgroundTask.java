@@ -1,6 +1,7 @@
 package io.xlogistx.gui;
 
 import org.zoxweb.shared.security.AccessSecurityException;
+import org.zoxweb.shared.task.RunnableWithException;
 
 import javax.swing.*;
 import java.awt.*;
@@ -15,11 +16,6 @@ import java.util.function.Consumer;
  */
 public final class BackgroundTask {
     private BackgroundTask() {
-    }
-
-    @FunctionalInterface
-    public interface ThrowingRunnable {
-        void run() throws Exception;
     }
 
     /**
@@ -69,7 +65,7 @@ public final class BackgroundTask {
      * {@code onSuccess} (may be null) runs on the EDT.
      */
     public static void runCatching(Component owner, JComponent toDisable,
-                                   ThrowingRunnable work, Runnable onSuccess) {
+                                   RunnableWithException work, Runnable onSuccess) {
         run(owner, toDisable, () -> {
             work.run();
             return null;

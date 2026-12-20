@@ -130,6 +130,64 @@ public class SMTPSenderTest {
         assertArrayEquals(blob, bytes(second));
     }
 
+    private static final String HTML = "<html><body style=\"font-family:Arial\"><h1>Review</h1>"
+            + "<p style=\"margin:0\">The <b>report</b> is attached &amp; signed.</p><p style=\"margin:0\"><br></p>"
+            + "<ul><li>one</li><li>two</li></ul>"
+            + "<p style=\"margin:0\">See <a href=\"https://example.org/r\">the page</a>.</p></body></html>";
+    private static final String HTML_AS_TEXT = "Review\nThe report is attached & signed.\n\n- one\n- two\nSee the page (https://example.org/r).";
+
+    @Test
+    public void htmlIsFoundByItsStart() {
+        assertTrue(SMTPSender.isHTML(HTML));
+        assertTrue(SMTPSender.isHTML("  \n<!DOCTYPE html><html></html>"));
+        assertFalse(SMTPSender.isHTML("The report is attached."));
+        assertFalse(SMTPSender.isHTML("a < b, see <html> later"));
+        assertFalse(SMTPSender.isHTML(null));
+    }
+
+    @Test
+    public void htmlBecomesReadableText() {
+        assertEquals(HTML_AS_TEXT, SMTPSender.htmlToText(HTML));
+        assertEquals("", SMTPSender.htmlToText(null));
+    }
+
+    @Test
+    public void htmlWithNoAttachmentGoesInBothForms() throws Exception {
+        SMTPMessage message = message();
+        message.setContent(HTML);
+        MimeMessage mail = SMTPSender.toMimeMessage(null, config(465), message);
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        mail.writeTo(wire);
+        MimeMessage read = new MimeMessage(null, new java.io.ByteArrayInputStream(wire.toByteArray()));
+        assertTrue(read.isMimeType("multipart/alternative"), read.getContentType());
+        MimeMultipart forms = (MimeMultipart) read.getContent();
+        assertEquals(2, forms.getCount());
+        assertTrue(forms.getBodyPart(0).isMimeType("text/plain"));
+        assertEquals(HTML_AS_TEXT, ((String) forms.getBodyPart(0).getContent()).replace("\r\n", "\n"));
+        assertTrue(forms.getBodyPart(1).isMimeType("text/html"), forms.getBodyPart(1).getContentType());
+        assertEquals(HTML, forms.getBodyPart(1).getContent());
+    }
+
+    @Test
+    public void htmlWithAnAttachmentKeepsBothFormsFirst() throws Exception {
+        SMTPMessage message = message();
+        message.setContent(HTML);
+        message.addAttachment("chat-report.pdf", new byte[]{1, 2, 3});
+        MimeMessage mail = SMTPSender.toMimeMessage(null, config(587), message);
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        mail.writeTo(wire);
+        MimeMessage read = new MimeMessage(null, new java.io.ByteArrayInputStream(wire.toByteArray()));
+        assertTrue(read.isMimeType("multipart/mixed"), read.getContentType());
+        MimeMultipart parts = (MimeMultipart) read.getContent();
+        assertEquals(2, parts.getCount());
+        assertTrue(parts.getBodyPart(0).isMimeType("multipart/alternative"), parts.getBodyPart(0).getContentType());
+        MimeMultipart forms = (MimeMultipart) parts.getBodyPart(0).getContent();
+        assertTrue(forms.getBodyPart(0).isMimeType("text/plain"));
+        assertTrue(forms.getBodyPart(1).isMimeType("text/html"));
+        assertEquals(HTML, forms.getBodyPart(1).getContent());
+        assertEquals("chat-report.pdf", parts.getBodyPart(1).getFileName());
+    }
+
     @Test
     public void attachmentTypeFollowsTheFileName() {
         assertEquals("application/pdf", SMTPSender.attachmentType("a.PDF"));

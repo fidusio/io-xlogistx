@@ -25,6 +25,12 @@ import java.util.Set;
  * byte, every other port (587, 25, 2525 ...) starts plain and must upgrade with STARTTLS before
  * the login; a server that does not offer STARTTLS is refused. A message with attachments goes
  * out as {@code multipart/mixed}, its content as the first part; one without is plain text.
+ * <p>
+ * A content that is an HTML document ({@link #isHTML}: it starts with {@code <html} or
+ * {@code <!doctype html}) is sent in two forms together, {@code multipart/alternative}: the
+ * plain text made from it ({@link #htmlToText}) first, the HTML second, so a mail program that
+ * shows no HTML still shows a readable message. Nothing on the message says which it is: the
+ * sender finds out by itself.
  */
 public class SMTPSender
 {
@@ -117,12 +123,19 @@ public class SMTPSender
         String content = smtpMessage.getContent() != null ? smtpMessage.getContent() : "";
 
         DataContent[] attachments = smtpMessage.getAttachments();
+        boolean html = isHTML(content);
         if (attachments.length == 0) {
-            message.setText(content, "UTF-8");
+            if (html)
+                message.setContent(alternative(content));
+            else
+                message.setText(content, "UTF-8");
         } else {
             MimeMultipart mixed = new MimeMultipart("mixed");
             MimeBodyPart text = new MimeBodyPart();
-            text.setText(content, "UTF-8");
+            if (html)
+                text.setContent(alternative(content));
+            else
+                text.setText(content, "UTF-8");
             mixed.addBodyPart(text);
             for (DataContent attachment : attachments) {
                 byte[] data = attachment.getData() != null ? attachment.getData() : new byte[0];
@@ -136,6 +149,76 @@ public class SMTPSender
         }
         message.saveChanges();
         return message;
+    }
+
+    /**
+     * The two forms of an HTML content, the plain text first and the HTML last (a mail program
+     * shows the last one it can).
+     */
+    private static MimeMultipart alternative(String html) throws MessagingException
+    {
+        MimeMultipart ret = new MimeMultipart("alternative");
+        MimeBodyPart plain = new MimeBodyPart();
+        plain.setText(htmlToText(html), "UTF-8");
+        ret.addBodyPart(plain);
+        MimeBodyPart rich = new MimeBodyPart();
+        rich.setText(html, "UTF-8", "html");
+        ret.addBodyPart(rich);
+        return ret;
+    }
+
+    /**
+     * Whether a message's content is an HTML document: it starts, after any white space, with
+     * {@code <html} or {@code <!doctype html}, in any case.
+     * @param content the message's content, may be null
+     * @return true for an HTML document, false for plain text
+     */
+    public static boolean isHTML(String content)
+    {
+        if (content == null)
+            return false;
+        String start = content.trim();
+        if (start.length() > 20)
+            start = start.substring(0, 20);
+        start = start.toLowerCase();
+        return start.startsWith("<html") || start.startsWith("<!doctype html");
+    }
+
+    /**
+     * The plain text of an HTML content, for the reader whose mail program shows no HTML: one
+     * line per paragraph, heading, list item and line break, {@code - } before a list item, a
+     * link as {@code text (address)}, every other tag dropped and the entities read back.
+     * @param html the HTML, may be null
+     * @return the text, never null
+     */
+    public static String htmlToText(String html)
+    {
+        if (html == null)
+            return "";
+        String s = html.replaceAll("(?is)<(head|style|script)\\b.*?</\\1\\s*>", "");
+        s = s.replaceAll("\\s+", " ");
+        // a link whose text is not its address keeps the address beside it
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?is)<a\\b[^>]*?href\\s*=\\s*\"([^\"]*)\"[^>]*>(.*?)</a\\s*>").matcher(s);
+        StringBuffer linked = new StringBuffer();
+        while (m.find()) {
+            String address = m.group(1).trim();
+            String text = m.group(2).replaceAll("(?s)<[^>]*>", "").trim();
+            String shown = text.isEmpty() || text.equals(address) || ("mailto:" + text).equals(address)
+                    ? (text.isEmpty() ? address : text) : text + " (" + address + ")";
+            m.appendReplacement(linked, java.util.regex.Matcher.quoteReplacement(shown));
+        }
+        m.appendTail(linked);
+        s = linked.toString();
+        s = s.replaceAll("(?i)<li\\b[^>]*>", "- ");
+        s = s.replaceAll("(?i)<br\\s*/?>|</(p|div|h[1-6]|li|tr)\\s*>", "\n");
+        s = s.replaceAll("(?s)<[^>]*>", "");
+        s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+        StringBuilder ret = new StringBuilder();
+        for (String line : s.split("\n", -1))
+            ret.append(line.trim()).append('\n');
+        return ret.toString().replaceAll("\n{3,}", "\n\n").trim();
     }
 
     /**
