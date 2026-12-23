@@ -410,9 +410,24 @@ right after it** (2026-11-12, no-sneak's maintainer: buttons "to the left" and n
 they were at the head's right end), the description on the line under them, each action with
 `wmin pref` so a narrow window cuts the description and never a button's text,
 and white bordered `card(content)`s below (the last one takes the remaining height;
-`row(component)` for a toolbar between). `UITokens.ground()` is the page background token;
+`row(component)` for a toolbar between). **The title is what gives way** (2026-12-20;
+no-sneak's maintainer: "the new chat … sometimes get chopped"): the title label and its line
+are `wmin 0`, so a title too long for the page is cut with dots (whole in its tooltip,
+`getTitleLabel()`) and the actions keep their size inside the page. Before, a long title
+(a chat named by a sentence) kept its width and the actions ran past the page's right edge,
+the last one cut (`PagePanelLongTitleTest`). `UITokens.ground()` is the page background token;
 `UITokens.mono(delta)` takes its family from `UIManager "xlogistx.monoFamily"` when an
 application sets one (a bundled JetBrains Mono), else the logical `MONOSPACED`.
+
+**`PagePanel`'s title line is its own layout (2026-12-20, later;** no-sneak's maintainer: "the
+new chat is still cut … it's like half"**).** `PagePanel.TitleLineLayout` replaced the MigLayout
+line: when the title and the actions fit, one line; when they do not, the title shrinks (down
+to 120 points); when that is not enough, the title keeps the first line and the actions wrap
+whole on the lines under it. An action is never narrower than it asks. `row(...)` and
+`card(...)` add `wmin 0`, so nothing a page holds makes it wider than its room (a row with a
+large least width used to push the head past the page's edge). A caller that wants its
+actions to wrap adds each as its own `action(...)`, not one panel of buttons. Pinned by
+`PagePanelLongTitleTest` and no-sneak's `PageHeadActionsTest`.
 
 `CardStack` (Phase 4, same day) reports the **visible** card's preferred and minimum size, not a
 plain `CardLayout`'s maximum over every card: a stack in a scroll pane used to be as tall as its
