@@ -1,0 +1,35 @@
+{
+  "name": "x11",
+  "description": "Identifies an X11 display server on 6000-6003 by one connection setup request that carries no authorization. Records whether the server refuses it (access control on) or accepts it (an open display, a finding), with the vendor name or the refusal reason. Disconnects right after the reply: creates no window and reads nothing from the display.",
+  "service": "x11",
+  "transport": "tcp",
+  "ports": [6000, 6001, 6002, 6003],
+  "priority": 60,
+  "portScoped": true,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "on": { "connected": "setup", "error": "fail", "timeout": "fail" }
+    },
+    "setup": {
+      "action": "send",
+      "data": "hex:6c000b000000000000000000",
+      "on": { "sent": "reply", "error": "fail" }
+    },
+    "reply": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^\\x01[\\x00-\\xff]\\x0b\\x00[\\x00-\\xff]{36}([\\x20-\\x7e]+)", "outcome": "open", "capture": "version" },
+        { "regex": "^\\x01[\\x00-\\xff]\\x0b\\x00", "outcome": "open" },
+        { "regex": "^\\x00[\\x00-\\xff]\\x0b\\x00[\\x00-\\xff]{4}([\\x20-\\x7e]*)", "outcome": "denied", "capture": "reason" },
+        { "regex": "^\\x00[\\x00-\\xff]\\x0b\\x00", "outcome": "denied" }
+      ],
+      "on": { "open": "recordOpen", "denied": "recordDenied", "nomatch": "fail", "timeout": "fail", "error": "fail" }
+    },
+    "recordOpen": { "action": "record", "note": "x11; open-no-access-control", "on": { "done": "done" } },
+    "recordDenied": { "action": "record", "note": "x11; access-control-on", "on": { "done": "done" } },
+    "done": { "action": "done" },
+    "fail": { "action": "fail" }
+  }
+}

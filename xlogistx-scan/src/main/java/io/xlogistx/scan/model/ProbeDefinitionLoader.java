@@ -68,6 +68,12 @@ public final class ProbeDefinitionLoader {
             "/probes/rdp.json",
             "/probes/telnet.json",
             "/probes/ldaps.json",
+            "/probes/ldap.json",
+            "/probes/vnc.json",
+            "/probes/x11.json",
+            "/probes/msrpc.json",
+            "/probes/rpcbind.json",
+            "/probes/rpcbind-udp.json",
             "/probes/dns.json",
             "/probes/nsa-advisory-scan.json"
     };

@@ -1,0 +1,57 @@
+{
+  "name": "vnc",
+  "description": "Identifies VNC by its RFB greeting, answers with a protocol version and reads the security types the server offers. Records whether the server asks for authentication or offers none (an open desktop). Selects no security type, sends no password and never reaches the desktop.",
+  "service": "vnc",
+  "transport": "tcp",
+  "ports": [5900, 5901, 5902, 5903],
+  "priority": 60,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "on": { "connected": "greeting", "error": "fail", "timeout": "fail" }
+    },
+    "greeting": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^(RFB 003\\.00[3-6])\\n", "outcome": "old", "capture": "version" },
+        { "regex": "^(RFB \\d{3}\\.\\d{3})\\n", "outcome": "current", "capture": "version" }
+      ],
+      "on": { "old": "answerOld", "current": "answer", "nomatch": "fail", "timeout": "fail", "error": "fail" }
+    },
+    "answer": {
+      "action": "send",
+      "data": "text:RFB 003.008\n",
+      "on": { "sent": "types", "error": "record" }
+    },
+    "types": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^\\x00", "outcome": "refused" },
+        { "regex": "^[\\x01-\\xff][\\x00-\\xff]*\\x01", "outcome": "none" },
+        { "regex": "^[\\x01-\\xff][\\x02-\\xff]", "outcome": "auth" }
+      ],
+      "on": { "refused": "recordRefused", "none": "recordOpen", "auth": "recordAuth", "nomatch": "record", "timeout": "record", "error": "record" }
+    },
+    "answerOld": {
+      "action": "send",
+      "data": "text:RFB 003.003\n",
+      "on": { "sent": "typeOld", "error": "record" }
+    },
+    "typeOld": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^\\x00\\x00\\x00\\x00", "outcome": "refused" },
+        { "regex": "^\\x00\\x00\\x00\\x01", "outcome": "none" },
+        { "regex": "^\\x00\\x00\\x00[\\x02-\\xff]", "outcome": "auth" }
+      ],
+      "on": { "refused": "recordRefused", "none": "recordOpen", "auth": "recordAuth", "nomatch": "record", "timeout": "record", "error": "record" }
+    },
+    "record": { "action": "record", "note": "vnc", "on": { "done": "done" } },
+    "recordAuth": { "action": "record", "note": "vnc; authentication-required", "on": { "done": "done" } },
+    "recordOpen": { "action": "record", "note": "vnc; no-authentication", "on": { "done": "done" } },
+    "recordRefused": { "action": "record", "note": "vnc; connection-refused-by-server", "on": { "done": "done" } },
+    "done": { "action": "done" },
+    "fail": { "action": "fail" }
+  }
+}

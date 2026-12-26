@@ -1,0 +1,32 @@
+{
+  "name": "rpcbind-udp",
+  "description": "Identifies rpcbind (the ONC RPC portmapper) on UDP 111 by one call to its empty NULL procedure and the RPC reply. Lists no registered program and calls nothing else.",
+  "service": "rpcbind",
+  "transport": "udp",
+  "ports": [111],
+  "priority": 60,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "on": { "connected": "call", "error": "fail", "timeout": "fail" }
+    },
+    "call": {
+      "action": "send",
+      "data": "hex:6e736e6b0000000000000002000186a0000000020000000000000000000000000000000000000000",
+      "on": { "sent": "reply", "error": "fail" }
+    },
+    "reply": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^nsnk\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00", "outcome": "accepted" },
+        { "regex": "^nsnk\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x01", "outcome": "denied" }
+      ],
+      "on": { "accepted": "record", "denied": "recordDenied", "nomatch": "fail", "timeout": "fail", "error": "fail" }
+    },
+    "record": { "action": "record", "note": "rpcbind", "on": { "done": "done" } },
+    "recordDenied": { "action": "record", "note": "rpcbind; call-denied", "on": { "done": "done" } },
+    "done": { "action": "done" },
+    "fail": { "action": "fail" }
+  }
+}

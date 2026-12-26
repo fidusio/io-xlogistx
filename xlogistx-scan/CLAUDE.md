@@ -291,6 +291,32 @@ no credential of any kind, and captures nothing from the reply. So the certifica
 and the obsolete-version findings of the grade apply to a directory server. On 636 it outranks
 `tls-scan` (71) under match-first. **Not run against a live directory server.**
 
+**Six bundled network-service probes (2026-12-24;** the maintainer: "generate ldap, vnc, x11,
+MSRPC, rpcbind probes", then "move them to the bundled probes"**).** Each identifies its
+service by the protocol's ordinary first exchange and stops: no bind, no login, no credential,
+nothing listed or read. Priority 60 (`ldap` 65).
+- **`ldap`** (389, 3268): one StartTLS extended request. Accepted: `tls-upgrade` in place,
+  note `ldap-starttls`, TLS version and cipher recorded. Refused (any other ExtendedResponse):
+  `ldap-cleartext; no-starttls`. A failed handshake: `ldap; starttls-handshake-failed`.
+- **`vnc`** (5900 to 5903): reads the `RFB xxx.yyy` greeting (the headline version), answers
+  `RFB 003.008` (or `003.003` to a 3.3 to 3.6 server) and reads the offered security types.
+  Notes: `vnc; authentication-required`, `vnc; no-authentication` (type None offered, an open
+  desktop), `vnc; connection-refused-by-server`. It selects no type.
+- **`x11`** (6000 to 6003, **port-scoped**: the reply has no strong signature): one
+  12-byte setup request with no authorization. `x11; open-no-access-control` with the vendor
+  as the version, or `x11; access-control-on` with the refusal reason as `service-reason`.
+- **`msrpc`** (135): one DCE/RPC bind to the endpoint mapper interface. `msrpc;
+  endpoint-mapper` on a bind acknowledgement, `msrpc; bind-rejected` on a refusal. No request
+  follows the bind. **Run live** against a Windows machine's own 135.
+- **`rpcbind`** (TCP 111) and **`rpcbind-udp`** (UDP 111, service `rpcbind`): one call to the
+  portmapper's empty NULL procedure (program 100000, version 2). `rpcbind`, or `rpcbind;
+  call-denied`. It does not list the registered programs.
+
+`NetworkServiceProbesTest` (7) matches hand-built replies of each protocol. **Not run against
+a live LDAP, VNC, X11 or rpcbind server.** With every probe selected and no port typed, a scan
+now also covers 111 (TCP and UDP), 135, 389, 3268, 5900 to 5903 and 6000 to 6003. A subject of
+the desktop app who signed in before gets them through *Restore bundled probes*.
+
 **Enumeration budget.** A deep probe opens at most 5 (versions) + 44 (ciphers) + 2 (preference)
 + 10 (groups) (+ up to 10 ranking steps) child connections, bounded by
 `ProbeContext.MAX_ENUMERATION_CHILDREN` (64) and the probe's `overallTimeoutSec`; at most
@@ -381,7 +407,7 @@ io.xlogistx.scan
 └── service/                Checker — REST /check-qdz/{domain}/{detailed}
                             (tools/ — DMTool, NoSneakUtil — moved to no-sneak-app on 2026-11-03)
 
-src/main/resources/probes/   21 bundled probe definitions (18 until `rdp`, `telnet` and `ldaps` were added on 2026-12-07, below; the 2 unbundled ones were deleted 2026-10-26); the CLI's catalog, and
+src/main/resources/probes/   28 bundled probe definitions (`ProbeDefinitionLoader.BUNDLED`; six network-service probes added 2026-12-24; counted as 21 before, 18 until `rdp`, `telnet` and `ldaps` were added on 2026-12-07, below; the 2 unbundled ones were deleted 2026-10-26); the CLI's catalog, and
                             what the desktop app copies into each subject's own probes at their first login (2026-11-02)
 src/test/java/io/xlogistx/scan/     403 tests in 36 classes, all green (2026-09-22); + nmap/ProbePortsTest and two end-to-end cases (2026-10-31) + ScanNIOHTTPServer harness. Pure and socket-free except
                                     nmap/NMapScannerEndToEndTest (a loopback listener) and nmap/ScanGateThroughputTest

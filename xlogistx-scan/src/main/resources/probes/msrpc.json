@@ -1,0 +1,32 @@
+{
+  "name": "msrpc",
+  "description": "Identifies Microsoft RPC on 135 by one DCE/RPC bind to the endpoint mapper interface and the server's bind acknowledgement. Sends no request after the bind: lists no endpoint and calls no procedure.",
+  "service": "msrpc",
+  "transport": "tcp",
+  "ports": [135],
+  "priority": 60,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "on": { "connected": "bind", "error": "fail", "timeout": "fail" }
+    },
+    "bind": {
+      "action": "send",
+      "data": "hex:05000b03100000004800000001000000b810b8100000000001000000000001000883afe11f5dc91191a408002b14a0fa03000000045d888aeb1cc9119fe808002b10486002000000",
+      "on": { "sent": "reply", "error": "fail" }
+    },
+    "reply": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^\\x05\\x00\\x0c[\\x00-\\xff]\\x10\\x00\\x00\\x00[\\x00-\\xff]{4}\\x01\\x00\\x00\\x00", "outcome": "ack" },
+        { "regex": "^\\x05\\x00\\x0d[\\x00-\\xff]\\x10\\x00\\x00\\x00[\\x00-\\xff]{4}\\x01\\x00\\x00\\x00", "outcome": "nak" }
+      ],
+      "on": { "ack": "record", "nak": "recordNak", "nomatch": "fail", "timeout": "fail", "error": "fail" }
+    },
+    "record": { "action": "record", "note": "msrpc; endpoint-mapper", "on": { "done": "done" } },
+    "recordNak": { "action": "record", "note": "msrpc; bind-rejected", "on": { "done": "done" } },
+    "done": { "action": "done" },
+    "fail": { "action": "fail" }
+  }
+}

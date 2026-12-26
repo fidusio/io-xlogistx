@@ -1,0 +1,38 @@
+{
+  "name": "ldap",
+  "description": "Identifies LDAP on 389/3268 by asking for StartTLS (one extended request). When the server accepts, TLS is started in place and its version and cipher are recorded; when it refuses, the service is recorded as cleartext LDAP. Does not bind with any credential and reads no directory entry.",
+  "service": "ldap",
+  "transport": "tcp",
+  "ports": [389, 3268],
+  "priority": 65,
+  "start": "connect",
+  "states": {
+    "connect": {
+      "action": "connect",
+      "upgradable": true,
+      "on": { "connected": "askStartTls", "error": "fail", "timeout": "fail" }
+    },
+    "askStartTls": {
+      "action": "send",
+      "data": "hex:301d02010177188016312e332e362e312e342e312e313436362e3230303337",
+      "on": { "sent": "answer", "error": "fail" }
+    },
+    "answer": {
+      "action": "expect",
+      "patterns": [
+        { "regex": "^\\x30(?:[\\x00-\\x7f]|[\\x81-\\x84][\\x00-\\xff]{1,4})\\x02\\x01\\x01\\x78(?:[\\x00-\\x7f]|[\\x81-\\x84][\\x00-\\xff]{1,4})\\x0a\\x01\\x00", "outcome": "accepted" },
+        { "regex": "^\\x30(?:[\\x00-\\x7f]|[\\x81-\\x84][\\x00-\\xff]{1,4})\\x02\\x01[\\x00\\x01]\\x78", "outcome": "refused" }
+      ],
+      "on": { "accepted": "upgrade", "refused": "recordCleartext", "nomatch": "fail", "timeout": "fail", "error": "fail" }
+    },
+    "upgrade": {
+      "action": "tls-upgrade",
+      "on": { "connected": "record", "error": "recordNoTls", "timeout": "recordNoTls" }
+    },
+    "record": { "action": "record", "note": "ldap-starttls", "on": { "done": "done" } },
+    "recordNoTls": { "action": "record", "note": "ldap; starttls-handshake-failed", "on": { "done": "done" } },
+    "recordCleartext": { "action": "record", "note": "ldap-cleartext; no-starttls", "on": { "done": "done" } },
+    "done": { "action": "done" },
+    "fail": { "action": "fail" }
+  }
+}
