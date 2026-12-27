@@ -361,6 +361,50 @@ public class ProbeContextTest {
         assertEquals(0, tx.delivered.size(), "the cancelled loser never delivers");
     }
 
+    // ---------------------------------------------------------------- a pattern that runs away
+
+    /** A pattern that backtracks without end on its input; ordinary on anything shorter. */
+    private static ProbeDefinition runaway() {
+        return parse("{\"name\":\"runaway\",\"service\":\"x\",\"ports\":[1],\"start\":\"connect\","
+                + "\"states\":{\"connect\":{\"action\":\"connect\",\"on\":{\"connected\":\"read\",\"error\":\"fail\",\"timeout\":\"fail\"}},"
+                + "\"read\":{\"action\":\"expect\",\"patterns\":[{\"regex\":\"^(.*a){12}$\",\"outcome\":\"hit\"}],"
+                + "\"on\":{\"hit\":\"done\",\"nomatch\":\"fail\",\"timeout\":\"fail\",\"error\":\"fail\"}},"
+                + "\"done\":{\"action\":\"done\"},\"fail\":{\"action\":\"fail\"}}}", "runaway");
+    }
+
+    @Test
+    public void aPatternThatRunsAwayFailsTheProbeInsteadOfHoldingItForGood() {
+        ProbeContext ctx = start(runaway());
+        ctx.matchBudgetMs(100);
+        Conn c = tx.last();
+        connected(c);
+
+        long t0 = System.nanoTime();
+        inbound(c, "a".repeat(40) + "!");   // minutes of backtracking without the limit
+        long ms = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+
+        assertTrue(ms < 5000, "the match was ended at its limit: " + ms + " ms");
+        assertTrue(ctx.isTerminated());
+        ProbeResult r = tx.delivered.get(0);
+        assertFalse(r.isSuccess());
+        assertEquals("fail: expect pattern did not finish within 100 ms", r.getErrorMessage());
+
+        inbound(c, "more");                 // nothing is matched again
+        assertEquals(1, tx.delivered.size());
+    }
+
+    @Test
+    public void theSamePatternOnAShortReplyStillMatches() {
+        ProbeContext ctx = start(runaway());
+        Conn c = tx.last();
+        connected(c);
+
+        inbound(c, "a".repeat(12));
+
+        assertTrue(ctx.isTerminated());
+        assertTrue(tx.delivered.get(0).isComplete());
+    }
+
     // ---------------------------------------------------------------- the error surface and the budget
 
     @Test

@@ -96,6 +96,42 @@ public class NMapScannerEndToEndTest {
         acceptor.interrupt();
     }
 
+    /**
+     * Stop with a long queue behind the rate cap: the report comes at once. At 10 connects per
+     * second the 2,000 ports below take 200 s; before 2026-12-26 a stopped scan still let every
+     * queued connect through the pacer just to mark it cancelled, so Stop took that long too.
+     */
+    @Test
+    public void aStoppedScanDoesNotWaitForItsQueueToBePaced() throws Exception {
+        int[] many = new int[2000];
+        for (int i = 0; i < many.length; i++) {
+            many[i] = 20000 + i;
+        }
+        NMapConfig cfg = new NMapConfig()
+                .target("127.0.0.1")
+                .discovery(false)
+                .reverseDns(NMapConfig.ReverseDns.NEVER)
+                .ports(many)
+                .timeoutInSec(3);
+        cfg.maxPerSec = 10;
+
+        CompletableFuture<ScanReport> done = new CompletableFuture<>();
+        NMapScanner.ScanHandle handle = NMapScanner.scan(nio, cfg,
+                new CallableConsumerTask<ScanReport>().setConsumer(done::complete));
+        Thread.sleep(300);
+        assertFalse(done.isDone(), "the scan is still behind its rate cap");
+
+        long t0 = System.nanoTime();
+        assertTrue(handle.cancel());
+        ScanReport report = done.get(5, TimeUnit.SECONDS);
+        long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+
+        assertTrue(report.cancelled);
+        assertTrue(ms < 3000, "the report followed the stop: " + ms + " ms");
+        long skipped = report.hosts.getFirst().ports.stream().filter(p -> "cancelled".equals(p.reason)).count();
+        assertTrue(skipped > 1900, "the queued ports were never launched: " + skipped);
+    }
+
     @Test
     public void scansALoopbackListenerAndRendersEveryFormat() throws Exception {
         NMapConfig cfg = new NMapConfig()

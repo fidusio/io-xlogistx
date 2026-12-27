@@ -372,6 +372,12 @@ Templating does **not** apply to `hex:`/`base64:` data.
 - Inbound bytes are accumulated and decoded as **ISO-8859-1** (lossless for bytes 0–255). This
   means an ASCII marker inside a **binary** response still matches — e.g. `maxWireVersion` /
   `ismaster` inside a MongoDB BSON reply, or `+PONG` from Redis.
+- **A match has a time limit of one second** (all the patterns of the state together, each
+  time bytes arrive). A pattern that needs longer, in practice one with nested repetition such
+  as `(.*a){12}` or `(a+)+` on a reply that does not match, ends the state with the `error`
+  outcome and the result's error message says *expect pattern did not finish within 1000 ms*.
+  Write patterns that cannot backtrack heavily: anchor them, and prefer a character class
+  (`[^\r\n]*`) to `.*` inside a repeated group.
 - Each rule's `regex` uses **Java-dialect regular-expression syntax** (`\\d`, `(?i)`, `.*?`,
   named groups) and matches **anywhere** in the accumulated buffer. Use `^` to anchor to the start,
   `$` for end.

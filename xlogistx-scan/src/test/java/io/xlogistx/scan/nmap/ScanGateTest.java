@@ -187,4 +187,55 @@ public class ScanGateTest {
         assertEquals(2, ran.get());
         assertFalse(gate.isHolding());
     }
+
+    /**
+     * A stopped scan: every queued launch is handed over at once, whatever the window and the
+     * pacer say. At 10 per second the 5,000 launches below would take over eight minutes.
+     */
+    @Test
+    public void cancelHandsTheWholeQueueOverAtOnce() {
+        ScanGate gate = new ScanGate(scheduler, 2, 10);
+        AtomicInteger ran = new AtomicInteger();
+        // What a launch of a stopped scan does: it sees the stop, completes its unit (which
+        // releases its slot) and sends nothing. Before the stop it holds its slot.
+        Runnable launch = () -> {
+            ran.incrementAndGet();
+            if (gate.isCancelled()) {
+                gate.release();
+            }
+        };
+        for (int i = 0; i < 5000; i++) {
+            gate.submit(launch);
+        }
+        assertEquals(1, ran.get(), "paced: one ran, one is held, the rest wait");
+        assertEquals(4998, gate.queued());
+
+        long t0 = System.nanoTime();
+        gate.cancel();
+        long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+
+        assertEquals(5000, ran.get(), "every queued launch ran inside cancel()");
+        assertEquals(0, gate.queued());
+        assertFalse(gate.isHolding());
+        assertTrue(ms < 2000, "not paced any more: took " + ms + " ms");
+
+        gate.submit(launch);
+        assertEquals(5001, ran.get(), "a launch submitted after the stop runs at once");
+        gate.cancel(); // idempotent
+        assertEquals(5001, ran.get());
+    }
+
+    /** Until it is cancelled, the gate paces and caps exactly as before. */
+    @Test
+    public void aGateThatWasNotCancelledStillHoldsItsQueue() throws Exception {
+        ScanGate gate = new ScanGate(scheduler, 2, 10);
+        AtomicInteger ran = new AtomicInteger();
+        for (int i = 0; i < 50; i++) {
+            gate.submit(ran::incrementAndGet);
+        }
+        Thread.sleep(250);
+        assertEquals(2, ran.get(), "the window of two is full and nothing was released");
+        assertFalse(gate.isCancelled());
+        gate.close();
+    }
 }

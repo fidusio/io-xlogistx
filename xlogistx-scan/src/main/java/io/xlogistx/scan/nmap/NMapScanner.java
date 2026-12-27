@@ -257,6 +257,11 @@ public final class NMapScanner {
             // barrier children below complete and the stage drains.
             handle.onCancel(checker::cancelAll);
         }
+        // Registered last on purpose: by the time the gate hands its queue over, the stop is
+        // visible to every launch (the handle's flag), the discovery session is closed and the
+        // sweeps are torn down, so a queued launch completes its unit and sends nothing. Without
+        // this the queue kept draining at the pacer's rate after a stop (ScanGate.cancel).
+        handle.onCancel(limiter::cancel);
 
         final AtomicBoolean finished = new AtomicBoolean(false);
         final Runnable finish = () -> {

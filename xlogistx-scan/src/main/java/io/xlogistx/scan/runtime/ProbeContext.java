@@ -136,6 +136,16 @@ public class ProbeContext {
     // expect() accumulation + active patterns
     private final ByteArrayOutputStream accumulator = new ByteArrayOutputStream();
     private volatile List<PatternRule> expectPatterns;
+    /**
+     * The most one pass of the {@code expect} matcher may take, all of a state's patterns
+     * together. A match runs under the context monitor, so a pattern that backtracks without end
+     * on what the server sent used to hold the monitor for good: {@link #cancel()} and the
+     * overall watchdog both wait on it, and the scan never ended (measured 2026-12-25 with
+     * {@code ^(.*a){12}$} against 40 letters). An ordinary pattern on a banner takes
+     * microseconds; a pass that reaches this limit fails the probe with the {@code error}
+     * outcome.
+     */
+    static final long MATCH_BUDGET_MS = 1000;
 
     // Inner BC TLS/PQC handshake (trigger-StateMachine, no MonoStateMachine).
     private volatile PQCSessionConfig pqcConfig;
@@ -1458,15 +1468,26 @@ public class ProbeContext {
         if (patterns == null) return;
         // ISO-8859-1 is a byte-preserving decode of 0..255, so regexes on ASCII markers
         // match inside binary responses without UTF-8 mangling.
-        String data = accumulator.toString(StandardCharsets.ISO_8859_1);
-        for (PatternRule rule : patterns) {
-            Matcher m = rule.pattern().matcher(data);
-            if (m.find()) {
-                captureFact(rule, m);
-                accumulator.reset();
-                fireArmed(rule.getOutcome());
-                return;
+        CharSequence data = new DeadlineText(accumulator.toString(StandardCharsets.ISO_8859_1),
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(matchBudgetMs));
+        try {
+            for (PatternRule rule : patterns) {
+                Matcher m = rule.pattern().matcher(data);
+                if (m.find()) {
+                    captureFact(rule, m);
+                    accumulator.reset();
+                    fireArmed(rule.getOutcome());
+                    return;
+                }
             }
+        } catch (DeadlineText.Expired e) {
+            // A runaway pattern: stop matching for this state (more bytes would only run it
+            // again) and fail the probe through its own error outcome, with the reason.
+            expectPatterns = null;
+            accumulator.reset();
+            noteFailure("expect pattern did not finish within " + matchBudgetMs + " ms");
+            fireArmed("error");
+            return;
         }
         // no match yet: keep waiting for more bytes / timeout / close
     }
@@ -1526,6 +1547,13 @@ public class ProbeContext {
             httpNio = h;
         }
         return h;
+    }
+
+    private volatile long matchBudgetMs = MATCH_BUDGET_MS;
+
+    /** Test seam: a shorter limit for one pass of the {@code expect} matcher. */
+    void matchBudgetMs(long ms) {
+        this.matchBudgetMs = ms;
     }
 
     /** Install the {@link ActiveRevocation} seam (tests); null restores the production path. */

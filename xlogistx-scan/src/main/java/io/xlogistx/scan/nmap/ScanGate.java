@@ -74,6 +74,12 @@ public final class ScanGate implements ConnectionGate {
     private final int perSlot;
     /** Launches still allowed in the current slot without asking the pacer. Guarded by {@link #lock}. */
     private int slotLeft;
+    /**
+     * Set by {@link #cancel()}: the scan was stopped. From then on a queued launch is handed
+     * over at once, ignoring the window and the pacer, because a launch of a stopped scan sends
+     * nothing: it sees the stop, completes its unit and returns.
+     */
+    private volatile boolean cancelled;
 
     /**
      * @param scheduler   the scheduler a held launch is re-offered on — injected rather than
@@ -181,10 +187,11 @@ public final class ScanGate implements ConnectionGate {
             Runnable r;
             long delayMs;
             synchronized (lock) {
-                if (held != null || (priority.isEmpty() && pending.isEmpty())) {
+                final boolean flush = cancelled; // a stopped scan: hand everything over now
+                if ((!flush && held != null) || (priority.isEmpty() && pending.isEmpty())) {
                     return;
                 }
-                if (maxInFlight > 0 && inFlight.get() >= maxInFlight) {
+                if (!flush && maxInFlight > 0 && inFlight.get() >= maxInFlight) {
                     return;
                 }
                 r = priority.poll();          // the probe lane first
@@ -195,7 +202,7 @@ public final class ScanGate implements ConnectionGate {
                     return;
                 }
                 inFlight.incrementAndGet();
-                if (pacer == null) {
+                if (flush || pacer == null) {
                     delayMs = 0;
                 } else if (slotLeft > 0) {
                     slotLeft--;          // the current slot's quantum is not spent yet
@@ -241,6 +248,29 @@ public final class ScanGate implements ConnectionGate {
         } catch (Exception ignored) {
             // a launch that throws has already reported through its own callback/Unit
         }
+    }
+
+    /**
+     * The scan was stopped: every launch still queued is run now, on the calling thread, and so
+     * is every launch submitted from here on. Before 2026-12-26 a stopped scan kept draining its
+     * queue at the pacer's rate, each launch only to find the scan stopped and complete its
+     * unit: 28,000 queued connects at 2000 per second held the report back for 14 s after Stop
+     * (measured), a /24 on 1-1024 for about two minutes.
+     * <p>
+     * This does not weaken the rate cap or the window. Both limit what goes on the wire, and a
+     * launch of a stopped scan puts nothing there: the caller must have made its stop visible to
+     * the launches <em>before</em> calling this ({@code NMapScanner.ScanHandle} sets its flag,
+     * closes the discovery session and cancels the probe sweeps first). Idempotent.
+     */
+    public void cancel() {
+        cancelled = true;
+        close();  // the one launch waiting for its send time
+        drain();  // and everything behind it
+    }
+
+    /** @return true once {@link #cancel()} was called. */
+    public boolean isCancelled() {
+        return cancelled;
     }
 
     /**

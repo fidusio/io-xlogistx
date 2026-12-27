@@ -291,6 +291,34 @@ no credential of any kind, and captures nothing from the reply. So the certifica
 and the obsolete-version findings of the grade apply to a directory server. On 636 it outranks
 `tls-scan` (71) under match-first. **Not run against a live directory server.**
 
+**Stop ends a scan at once (2026-12-26;** the maintainer: "I cannot cancel the probe … the
+application hangs", then "fix the Stop hang with the three changes"**).** Two causes, both
+measured before the fix:
+
+- **The queue was still paced after a stop.** Every launch waiting in `ScanGate` went through
+  the pacer only to find the scan stopped and complete its unit: 28,000 queued connects at
+  2000 per second held the report back 14 s, a /24 on 1-1024 about two minutes. Now
+  `ScanGate.cancel()` hands the whole queue over on the calling thread, and every later submit
+  runs at once; `NMapScanner.scan` registers it as the handle's **last** cancel action. The
+  rate cap and the window are not weakened: they limit what goes on the wire, and a launch of
+  a stopped scan sends nothing (the handle's flag is set, the discovery session is closed and
+  the sweeps are cancelled before the gate lets go). Keep that order; a new launch site must
+  check `handle.isCancelled()` first, as the existing ones do.
+- **A pattern that ran away held its probe for good.** `expect` matches under the context
+  monitor, and `cancel()` and the overall watchdog both wait on that monitor, so a pattern
+  that backtracks without end (`^(.*a){12}$` on 40 letters) blocked the stop and the scan
+  never ended. One pass of the matcher now has a limit, `ProbeContext.MATCH_BUDGET_MS`
+  (1000 ms, all patterns of the state together): the text is read through `DeadlineText`,
+  whose `charAt` throws once the deadline has passed. The probe then takes its `error`
+  outcome with the error message *expect pattern did not finish within 1000 ms*.
+
+The third change is in the app (the Stop button's cancel runs off the event thread).
+`ScanGateTest.cancelHandsTheWholeQueueOverAtOnce`,
+`NMapScannerEndToEndTest.aStoppedScanDoesNotWaitForItsQueueToBePaced` (loopback, 2,000 ports
+at 10 per second, report within 3 s of the stop) and
+`ProbeContextTest.aPatternThatRunsAwayFailsTheProbeInsteadOfHoldingItForGood`. Not bounded:
+patterns matched anywhere else than `expect`.
+
 **Six bundled network-service probes (2026-12-24;** the maintainer: "generate ldap, vnc, x11,
 MSRPC, rpcbind probes", then "move them to the bundled probes"**).** Each identifies its
 service by the protocol's ordinary first exchange and stops: no bind, no login, no credential,
