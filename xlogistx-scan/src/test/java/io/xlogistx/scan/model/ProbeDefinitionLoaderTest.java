@@ -82,10 +82,9 @@ public class ProbeDefinitionLoaderTest {
      */
     @Test
     public void ungatedTlsCatchAllsArePortScoped() {
-        assertTrue(ProbeDefinitionLoader.load("/probes/https-pqc.json").isPortScoped());
+        assertTrue(ProbeDefinitionLoader.load("/probes/tls-quick.json").isPortScoped());
         assertTrue(ProbeDefinitionLoader.load("/probes/imaps-pqc.json").isPortScoped());
         assertTrue(ProbeDefinitionLoader.load("/probes/https-scan.json").isPortScoped());
-        assertFalse(ProbeDefinitionLoader.load("/probes/https-version.json").isPortScoped());
         assertFalse(ProbeDefinitionLoader.load("/probes/postgres-db.json").isPortScoped());
     }
 
@@ -102,16 +101,15 @@ public class ProbeDefinitionLoaderTest {
                 "tls-scan must declare no ports so it is never a tier-1 candidate");
         assertEquals("tls", tlsScan.getService());
         assertTrue(tlsScan.getPriority()
-                        > ProbeDefinitionLoader.load("/probes/https-version.json").getPriority(),
-                "tls-scan must outrank the shallow https-version probe in the fallback tier");
+                        > ProbeDefinitionLoader.load("/probes/tls-quick.json").getPriority(),
+                "tls-scan must outrank the shallow tls-quick probe in the fallback tier");
     }
 
     /** https-scan must win on a declared TLS port: it outranks the shallower TLS probes. */
     @Test
     public void httpsScanOutranksShallowProbes() {
         int scan = ProbeDefinitionLoader.load("/probes/https-scan.json").getPriority();
-        assertTrue(scan > ProbeDefinitionLoader.load("/probes/https-pqc.json").getPriority());
-        assertTrue(scan > ProbeDefinitionLoader.load("/probes/https-version.json").getPriority());
+        assertTrue(scan > ProbeDefinitionLoader.load("/probes/tls-quick.json").getPriority());
     }
 
     @Test

@@ -291,6 +291,26 @@ no credential of any kind, and captures nothing from the reply. So the certifica
 and the obsolete-version findings of the grade apply to a directory server. On 636 it outranks
 `tls-scan` (71) under match-first. **Not run against a live directory server.**
 
+**Three TLS probes where there were five (2026-12-28;** the maintainer: "I think we have too
+many. We need to consolidate them", then "go ahead with the three-probe version and rename TLS
+quick instead of HTTPS PQC"**).** The bundled list is 26.
+- `https-scan` and `tls-scan` (the two full assessments) each carry the NSA advisory `policy`
+  block, copied whole from `nsa-advisory-scan.json` (8 rules, id `NSA-PP-26-4956`). No new
+  action runs: both already collect the groups, the versions and the chain's keys. Their
+  reports now have the grade's `policy` block on every run; the letter is not moved.
+- `nsa-advisory-scan.json` is deleted (nothing of its own left) and so is `https-version.json`
+  (`https-scan` reads the same `Server` header).
+- `https-pqc.json` is **`tls-quick.json`**: one handshake, PQC readiness and certificate
+  facts, no HTTP request. Its service label is `tls` (it was `https`, which nothing checked);
+  ports 443 and 8443, port-scoped and priority 70 as before.
+- Where older notes in this file say `https-pqc`, read `tls-quick`; `https-version` and
+  `nsa-advisory-scan` are gone. A subject seeded before keeps their old copies until they
+  delete them; *Restore bundled probes* adds `tls-quick`, and brings the new `https-scan` /
+  `tls-scan` only to a subject who deleted theirs.
+- Tests: `ProbePolicyTest` (the two scans carry the policy, no other bundled probe does),
+  `GradePolicyTest` reads the policy from `https-scan`, `ProbeDefinitionLoaderTest`; suite
+  475 / 475. Not run against a live server after the change.
+
 **Stop ends a scan at once (2026-12-26;** the maintainer: "I cannot cancel the probe … the
 application hangs", then "fix the Stop hang with the three changes"**).** Two causes, both
 measured before the fix:

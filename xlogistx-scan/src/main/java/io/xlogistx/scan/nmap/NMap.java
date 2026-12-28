@@ -110,7 +110,7 @@ public final class NMap {
     /**
      * The ports a set of probe definitions declares, sorted and without duplicates, split by
      * transport (2026-10-31): what a scan with probes named and no {@code -p} covers — ssh and
-     * https-pqc ticked means TCP 22, 443, 2222, 8443, nothing more. A definition without declared
+     * tls-quick ticked means TCP 22, 443, 2222, 8443, nothing more. A definition without declared
      * ports ({@code tls-scan}) contributes none. Used by {@code NMapScanner} to pick the ports and
      * by the desktop form to say which they are, so both name the same set.
      */
@@ -676,7 +676,7 @@ public final class NMap {
                                  bundled probe declares (53/tcp, say) costs one full -t while the
                                  fallback candidates wait for a reply that never comes.
                   --probes a,b   restrict probe scan to named probes; without -p the scan covers the
-                                 ports they declare (ssh,https-pqc = 22,2222,443,8443)
+                                 ports they declare (ssh,tls-quick = 22,2222,443,8443)
                   --probe-match first|all   first (default): the first probe that identifies a port
                                  wins, the others are stopped; all: every identification is kept
                 Discovery (decided at the first positive answer from any method):

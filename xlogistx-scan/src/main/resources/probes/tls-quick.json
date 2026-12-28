@@ -1,7 +1,7 @@
 {
-  "name": "https-pqc",
-  "description": "HTTPS PQC readiness and certificate facts on 443/8443",
-  "service": "https",
+  "name": "tls-quick",
+  "description": "Quick TLS check on 443/8443: one handshake for the PQC readiness and the certificate facts; no HTTP request",
+  "service": "tls",
   "transport": "tcp",
   "ports": [443, 8443],
   "priority": 70,

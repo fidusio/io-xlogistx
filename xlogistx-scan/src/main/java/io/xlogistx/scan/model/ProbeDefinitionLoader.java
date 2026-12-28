@@ -57,9 +57,8 @@ public final class ProbeDefinitionLoader {
             "/probes/mongodb.json",
             "/probes/https-scan.json",
             "/probes/tls-scan.json",
-            "/probes/https-pqc.json",
+            "/probes/tls-quick.json",
             "/probes/imaps-pqc.json",
-            "/probes/https-version.json",
             "/probes/smtp-starttls-pqc.json",
             "/probes/imap-starttls-pqc.json",
             "/probes/postgres-db.json",
@@ -74,8 +73,7 @@ public final class ProbeDefinitionLoader {
             "/probes/msrpc.json",
             "/probes/rpcbind.json",
             "/probes/rpcbind-udp.json",
-            "/probes/dns.json",
-            "/probes/nsa-advisory-scan.json"
+            "/probes/dns.json"
     };
 
     private ProbeDefinitionLoader() {

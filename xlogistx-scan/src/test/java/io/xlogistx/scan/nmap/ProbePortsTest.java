@@ -44,10 +44,10 @@ public class ProbePortsTest {
 
     @Test
     public void namedBundledProbesScanTheirDeclaredPortsOnly() {
-        NMapConfig cfg = new NMapConfig().probeScan(true).probe("ssh").probe("https-pqc");
+        NMapConfig cfg = new NMapConfig().probeScan(true).probe("ssh").probe("tls-quick");
         ScanReport report = new ScanReport();
         NMap.PortSpec spec = resolve(cfg, report);
-        assertArrayEquals(new int[]{22, 443, 2222, 8443}, spec.tcp(), "sorted union of ssh and https-pqc");
+        assertArrayEquals(new int[]{22, 443, 2222, 8443}, spec.tcp(), "sorted union of ssh and tls-quick");
         assertArrayEquals(new int[0], spec.udp());
         assertTrue(report.warnings.isEmpty(), report.warnings.toString());
     }

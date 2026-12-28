@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class GradePolicyTest {
 
     private static final ProbePolicy NSA =
-            ProbeDefinitionLoader.load("/probes/nsa-advisory-scan.json").getPolicy();
+            ProbeDefinitionLoader.load("/probes/https-scan.json").getPolicy();
 
     private static ProbeResult.CertInfo cert(int i, String subject, String role, String keyType, int bits) {
         return new ProbeResult.CertInfo(i, subject, "CN=issuer", "nb", "na", true, "VALID",

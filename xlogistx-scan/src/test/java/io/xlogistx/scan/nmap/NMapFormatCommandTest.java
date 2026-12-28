@@ -22,7 +22,7 @@ public class NMapFormatCommandTest {
             "10.0.0.0/24 -p 1-1024 -sV -T5 --min-rtt-timeout 200 --max-inflight 4096 --up-only --open",
             "192.168.50.0/24 -sn -PR --up-only",
             "mail.example.com -p 25,465,587,993,995 -sV --probes TLS-handshake,smtp",
-            "10.0.0.1 -sV --probes ssh,https-pqc --probe-match all",
+            "10.0.0.1 -sV --probes ssh,tls-quick --probe-match all",
             "example.com 10.0.0.5 -p 1-100,443,8000-8010 -Pn -n",
             "10.0.0.1 -sU",
             "10.0.0.1 -p 22,U:53,161 -sU -R --dns-servers 1.1.1.1 -v",

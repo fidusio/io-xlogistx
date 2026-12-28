@@ -43,10 +43,10 @@ public class ProbePolicyTest {
     // ==================== A definition without a policy is untouched ====================
 
     @Test
-    public void onlyTheNsaAdvisoryProbeDeclaresAPolicyAmongTheBundledOnes() {
+    public void onlyTheTwoFullTlsScansDeclareAPolicyAmongTheBundledOnes() {
         for (ProbeDefinition def : ProbeDefinitionLoader.loadBundled()) {
-            if ("nsa-advisory-scan".equals(def.getName())) {
-                assertNotNull(def.getPolicy());
+            if ("https-scan".equals(def.getName()) || "tls-scan".equals(def.getName())) {
+                assertNotNull(def.getPolicy(), def.getName());
             } else {
                 assertNull(def.getPolicy(), def.getName() + " declares no policy and must load as before");
             }
@@ -187,29 +187,26 @@ public class ProbePolicyTest {
     // ==================== The NSA advisory probe ====================
 
     @Test
-    public void theNsaAdvisoryProbeIsBundledAndLoadsWithItsPolicy() {
-        ProbeDefinition def = ProbeDefinitionLoader.load("/probes/nsa-advisory-scan.json");
-        assertEquals("nsa-advisory-scan", def.getName());
-        assertNotNull(def.getDescription());
-        ProbePolicy p = def.getPolicy();
-        assertNotNull(p);
-        assertEquals("NSA-PP-26-4956", p.getId());
-        assertEquals("NSA-flagged", p.getLabel());
-        assertEquals(8, p.getRules().size());
-        for (ProbePolicy.Rule r : p.getRules()) {
-            assertFalse(r.getTitle().toLowerCase().contains("broken"),
-                    "the advisory flags algorithms, it does not call them broken: " + r.getId());
+    public void theTwoFullTlsScansCarryTheNsaAdvisoryPolicy() {
+        // 2026-12-28: nsa-advisory-scan was folded into the two full assessments, which
+        // already collect every fact its rules read (groups, versions, the chain's keys).
+        for (String name : new String[]{"https-scan", "tls-scan"}) {
+            ProbeDefinition def = ProbeDefinitionLoader.load("/probes/" + name + ".json");
+            ProbePolicy p = def.getPolicy();
+            assertNotNull(p, name);
+            assertEquals("NSA-PP-26-4956", p.getId());
+            assertEquals("NSA-flagged", p.getLabel());
+            assertEquals(8, p.getRules().size());
+            for (ProbePolicy.Rule r : p.getRules()) {
+                assertFalse(r.getTitle().toLowerCase().contains("broken"),
+                        "the advisory flags algorithms, it does not call them broken: " + r.getId());
+            }
+            assertEquals(Arrays.asList("cert-chain-validate", "enumerate-versions", "enumerate-groups"),
+                    Arrays.asList(def.state("certchain").getAction(), def.state("versions").getAction(),
+                            def.state("groups").getAction()),
+                    name + " collects the facts the rules read");
         }
-        assertTrue(Arrays.asList(ProbeDefinitionLoader.BUNDLED).contains("/probes/nsa-advisory-scan.json"),
-                "bundled, so the app copies it into each subject's probes");
-        assertNotNull(ProbeDefinitionLoader.bundledSource("nsa-advisory-scan"));
-        assertEquals(Arrays.asList("connect", "tls-handshake", "pqc-check", "cert-chain-validate",
-                        "enumerate-versions", "enumerate-groups", "record", "done", "fail"),
-                Arrays.asList(def.state("connect").getAction(), def.state("tls").getAction(),
-                        def.state("pqc").getAction(), def.state("certchain").getAction(),
-                        def.state("versions").getAction(), def.state("groups").getAction(),
-                        def.state("record").getAction(), def.state("done").getAction(),
-                        def.state("fail").getAction()),
-                "the probe uses existing actions only");
+        assertFalse(Arrays.asList(ProbeDefinitionLoader.BUNDLED).contains("/probes/nsa-advisory-scan.json"),
+                "folded in, no longer bundled");
     }
 }

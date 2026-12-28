@@ -67,7 +67,7 @@ public class ProbeGroup extends PropertyImpl {
         }
     }
 
-    /** {@code "ssh, https-pqc,,"} → {@code [ssh, https-pqc]} in that order; null or blank → empty. */
+    /** {@code "ssh, tls-quick,,"} → {@code [ssh, tls-quick]} in that order; null or blank → empty. */
     public static Set<String> parseNames(String csv) {
         Set<String> out = new LinkedHashSet<String>();
         if (SUS.isEmpty(csv)) return out;

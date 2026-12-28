@@ -26,7 +26,7 @@ public class ProbeDefinition {
     private int[] ports;
     private int priority = 50;  // higher = preferred when several definitions match a port
     // When true, this probe only runs on its declared ports and is NOT tried as a generic
-    // fallback on other ports. Set it on ungated "any-TLS" catch-alls (e.g. https-pqc,
+    // fallback on other ports. Set it on ungated "any-TLS" catch-alls (e.g. tls-quick,
     // imaps-pqc) so they can't mislabel an arbitrary TLS service (Postgres-over-TLS, etc.).
     private boolean portScoped = false;
     private String start;       // id of the initial state

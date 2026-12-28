@@ -53,7 +53,7 @@ The document is a JSON object with these keys:
 | `transport` | string | no (default `"tcp"`) | `"tcp"` or `"udp"`. On `"udp"` the engine binds an ephemeral datagram socket: `connect` fires `connected` at once, `send` writes one datagram, `expect` matches the reply. **TLS actions need `"tcp"`.** The bundled `dns` probe is the UDP example (§11.6). |
 | `ports` | array of int | yes | Ports this probe is associated with, e.g. `[143]`. Used to auto-select the probe per port (a checker may also run it regardless of ports), and — since 2026-10-31 — they are **the ports a scan covers when the probe is selected and no port range is given** (ssh selected, nothing typed: 22 and 2222 are scanned), so declare every port the service is normally found on. An empty array means "no port of its own": such a probe runs as a fallback on whatever ports are scanned and adds none. |
 | `priority` | int | no (default `50`) | Higher = preferred when several probes match a port. Specific protocols high, generic TLS catch-alls low. |
-| `portScoped` | bool | no (default `false`) | If `true`, the probe runs **only on its declared `ports`**, never as a generic fallback on other ports. Set it on ungated "any-TLS" catch-alls (e.g. `https-pqc`, `imaps-pqc`) that would otherwise mislabel an unrelated TLS service (Postgres-over-TLS, etc.). |
+| `portScoped` | bool | no (default `false`) | If `true`, the probe runs **only on its declared `ports`**, never as a generic fallback on other ports. Set it on ungated "any-TLS" catch-alls (e.g. `tls-quick`, `imaps-pqc`) that would otherwise mislabel an unrelated TLS service (Postgres-over-TLS, etc.). |
 | `overallTimeoutSec` | int | no | Watchdog for one run of this probe, in seconds. Default `max(4 × per-step timeout, 30)`, which suits a banner grab. **Declare it on any probe that uses the enumeration actions** (§4.2) — the bundled deep scans use `90`. Must be `> 0`. |
 | `start` | string | yes | The state id where execution begins. |
 | `states` | object | yes | Map of **state id → state object** (see §3). Keys are arbitrary strings you choose. |
@@ -70,7 +70,9 @@ A definition may carry its own flagging rules. The probe still only records fact
 the rules are judged against those facts and the outcome is reported in the grade's `policy`
 block. A policy never changes the letter grade, the PQC readiness or the trust verdict, and a
 definition without a policy is not affected in any way. This is how an advisory becomes a probe
-file instead of code: the worked example is the bundled `probes/nsa-advisory-scan.json`.
+file instead of code: the worked example is the NSA advisory policy the bundled
+`probes/https-scan.json` and `probes/tls-scan.json` both carry (a probe of its own,
+`nsa-advisory-scan`, until 2026-12-28).
 
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
@@ -587,6 +589,7 @@ while keeping the result).
 ```
 
 ### 11.3a HTTPS `Server:` header over TLS (secure app-data) — port 443
+An example only: `https-version` is not bundled since 2026-12-28 (`https-scan` reads the same header).
 ```json
 {
   "name": "https-version",
@@ -692,7 +695,7 @@ Against a stock server this yields `service-version: "OpenSSH_9.6p1 Ubuntu-3ubun
 }
 ```
 
-Why it looks like this: priority 72 beats the shallow `https-pqc` (70) and `https-version` (68)
+Why it looks like this: priority 72 beats the quick `tls-quick` (70)
 so a default scan of 443 delivers the full assessment; `portScoped` keeps it off ports where the
 label `https` would be wrong (the non-port-scoped twin `tls-scan`, service `tls`, `"ports": []`,
 covers those); the toggles are written out so a reader sees the whole surface is observed.
